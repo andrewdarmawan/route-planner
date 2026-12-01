@@ -51,19 +51,17 @@ test('captures made together are all counted', async () => {
   assert.equal(stored().length, 3);
 });
 
-test('a capture expires after ten minutes', async (t) => {
+test('a capture has no time limit', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   await rememberCapture(url(1), text(1));
 
-  t.mock.timers.setTime(1_000_000 + 9 * 60 * 1000);
+  t.mock.timers.setTime(1_000_000 + 6 * 60 * 60 * 1000);
   assert.equal(await findCapture(url(1), once), text(1));
 
-  t.mock.timers.setTime(1_000_000 + 11 * 60 * 1000);
-  assert.equal(await findCapture(url(1), once), null);
-
-  // The next capture clears it out of storage.
+  // Later captures do not push it out until there are three newer ones.
   await rememberCapture(url(2), text(2));
-  assert.deepEqual(stored(), [url(2)]);
+  await rememberCapture(url(3), text(3));
+  assert.deepEqual(stored(), [url(1), url(2), url(3)]);
 });
 
 test('when storage is full, older captures make way for the new one', async (t) => {
