@@ -2,7 +2,7 @@
 
 Personal cycling route tools for Firefox and Chrome. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
-It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, mark convenience stores and michi-no-eki, and open Google Street View or Google Maps at any spot on the map. On Strava's route builder and other map pages it puts the same traffic, rain, shops and seasons layers on Strava's own map, and adds a **Google Maps here** button. Planned next: sakura and autumn colour layers.
+It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, mark convenience stores and michi-no-eki, show where cherry blossom and autumn leaves are at their best, and open Google Street View or Google Maps at any spot on the map. On Strava's route builder and other map pages it puts the same traffic, rain, shops and seasons layers on Strava's own map, and adds a **Google Maps here** button.
 
 ## Try it
 
