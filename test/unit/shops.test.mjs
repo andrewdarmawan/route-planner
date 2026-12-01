@@ -144,6 +144,11 @@ test('a michi-no-eki mapped only as tourist information or as a car park is foun
   assert.equal(category({ tourism: 'information', information: 'guidepost', name: '道の駅 みなの' }), null);
   assert.equal(category({ tourism: 'information', information: 'office', name: '道の駅 みなの' }), 'michi_no_eki');
   assert.equal(category({ amenity: 'parking', name: '市営駐車場' }), null);
+  // Which station? It does not say.
+  assert.equal(category({ amenity: 'parking', name: '道の駅駐車場' }), null);
+  assert.equal(category({ amenity: 'parking', name: '道の駅 第2駐車場' }), null);
+  assert.equal(category({ tourism: 'information', name: '「道の駅」' }), null);
+  assert.equal(category({ highway: 'rest_area', name: '道の駅' }), 'michi_no_eki');
 
   const { file, counts, merged } = shopsFile([
     // The car park comes first in the extract, the rest area after: the rest area is kept.
@@ -167,6 +172,17 @@ test('a michi-no-eki mapped only as tourist information or as a car park is foun
       [139.101, 36.0705, '道の駅 みなの', 'n2', '09:00-17:00'],
     ],
   );
+});
+
+test('of two rest areas for one michi-no-eki, the one linked to Wikidata gives the name', () => {
+  const { file, merged } = shopsFile([
+    // A building in the station, with the longer name, comes first.
+    point('w1', 135.8001, 34.5701, { highway: 'services', name: '道の駅 道路情報提供施設' }),
+    point('w2', 135.8000, 34.5700, { highway: 'services', name: '道の駅 レスティ唐古・鍵', wikidata: 'Q1' }),
+    point('w3', 135.8002, 34.5702, { highway: 'services', name: '道の駅 レスティ唐古・鍵 道路情報提供施設 別館' }),
+  ]);
+  assert.deepEqual(merged, { michi_no_eki: 2 });
+  assert.deepEqual(file.places.map((place) => [place[4], place[5]]), [['道の駅 レスティ唐古・鍵', 'w2']]);
 });
 
 test('a store mapped twice is kept once, the one that says more; neighbours of other chains stay', () => {

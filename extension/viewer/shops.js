@@ -73,6 +73,21 @@ function michiNoEkiSort(tags) {
   return null;
 }
 
+/** A michi-no-eki's name from the name of its car park: "道の駅 ちちぶ 第2駐車場" is the car park of 道の駅 ちちぶ. */
+const michiNoEkiName = (name) => name.replace(/[\s　]*(?:第?[0-9０-９一二三四五]+)?[\s　]*(?:大型車?|普通車?|小型車?|臨時|第?[0-9０-９一二三四五]+)?[\s　]*(?:駐車場|駐車ゾーン|パーキング|parking)(?:[\s　]*[0-9０-９A-Za-zＡ-Ｚ一二三四五]+)?$/i, '').trim() || name;
+
+function isMichiNoEki(tags) {
+  const sort = michiNoEkiSort(tags);
+  if (sort === null || !MICHI_NO_EKI.test(tagText(tags, ['name', 'name:ja', 'name:en', 'official_name']))) return false;
+  if (sort === 0) return true;
+  // An information point or a car park has to say which station: one named
+  // just 「道の駅駐車場」 could belong to any station nearby.
+  return ['name', 'name:ja', 'name:en', 'official_name'].some((key) => {
+    const name = typeof tags[key] === 'string' ? tags[key] : '';
+    return MICHI_NO_EKI.test(name) && /[\p{L}\p{N}]/u.test(michiNoEkiName(name).replace(new RegExp(MICHI_NO_EKI, 'gi'), ''));
+  });
+}
+
 /**
  * The kinds of place the layer shows.
  *
@@ -103,10 +118,12 @@ export const SHOP_CATEGORIES = [
     // count too, and give way to a rest area mapped for the same station.
     // Bus stops, toilets and shops named after one do not count.
     osmium: ['nwr/highway=rest_area,services', 'nwr/name=*道の駅*'],
-    matches: (tags) => michiNoEkiSort(tags) !== null && MICHI_NO_EKI.test(tagText(tags, ['name', 'name:ja', 'name:en', 'official_name'])),
-    prefer: (tags) => michiNoEkiSort(tags) ?? 9,
-    // "道の駅 ちちぶ 第2駐車場" is the car park of 道の駅 ちちぶ.
-    tidyName: (name) => name.replace(/[\s　]*(?:第?[0-9０-９一二三四五]+)?[\s　]*(?:大型車?|普通車?|小型車?|臨時|第?[0-9０-９一二三四五]+)?[\s　]*(?:駐車場|駐車ゾーン|パーキング|parking)(?:[\s　]*[0-9０-９A-Za-zＡ-Ｚ一二三四五]+)?$/i, '').trim() || name,
+    matches: isMichiNoEki,
+    // The rest area first; of two rest areas, the one linked to Wikidata or
+    // Wikipedia, which is the station rather than a building in it
+    // ("道の駅 道路情報提供施設").
+    prefer: (tags) => (michiNoEkiSort(tags) ?? 9) * 2 + (tags.wikidata || tags.wikipedia ? 0 : 1),
+    tidyName: michiNoEkiName,
     badge: '道',
     color: '#7a4a1c',
     rank: 0,
