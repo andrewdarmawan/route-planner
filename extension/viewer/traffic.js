@@ -31,9 +31,14 @@ export const TRAFFIC_FIELDS = {
   lanes: '車線数',
 };
 
+// The census is under Japan's Public Data License 1.0, which asks for the
+// source to be named and for processing to be stated, with who did it. The
+// road lines are MLIT's too: the converter takes them from the ministry's own
+// census map.
 export const TRAFFIC_ATTRIBUTION =
   '出典：<a href="https://www.mlit.go.jp/road/census/r3/index.html" target="_blank" rel="noopener">国土交通省 令和3年度 全国道路・街路交通情勢調査</a>' +
-  '（<a href="https://github.com/shiwaku/mlit-road-traffic-census-converter" target="_blank" rel="noopener">shiwaku</a> 変換のタイルを加工して表示）';
+  '（<a href="https://www.mlit.go.jp/link.html" target="_blank" rel="noopener">PDL1.0</a>）を' +
+  '<a href="https://github.com/shiwaku/mlit-road-traffic-census-converter" target="_blank" rel="noopener">shiwaku</a> がタイルに加工、本ビューアが色分けして表示';
 
 // One hue, light to dark, so the order reads from the colour alone. It is
 // purple because the route is blue and the base maps draw their own roads in
@@ -66,16 +71,17 @@ const MOTORWAY_TYPES = ['1', '2'];
 
 /**
  * A count from the tiles as a number, or null. Values may arrive as numbers
- * or as text, possibly with full-width digits or thousands separators.
+ * or as text.
+ *
+ * This reads text exactly the way the map's own `to-number` does, and no
+ * more generously, so that a road's popup can never disagree with its colour.
+ * Text the map cannot read as a number, such as "14,200" or full-width
+ * digits, is "no count" in both places.
  */
 export function toCount(value) {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value !== 'string') return null;
-  const ascii = value
-    .replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/[,，\s]/g, '');
-  if (!/^-?\d+(\.\d+)?$/.test(ascii)) return null;
-  return Number(ascii);
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
 }
 
 /** The class a daily vehicle count falls in, or null when there is no count. */
@@ -86,9 +92,12 @@ export function trafficClass(vehicles) {
   return found;
 }
 
-/** The leading digit of 「3：一般国道」, as text, or null. */
+/**
+ * The leading digit of 「3：一般国道」, as text, or null. Like the map's
+ * expressway filter, it looks at the first character as it is.
+ */
 function roadTypeCode(value) {
-  const code = String(value ?? '').trim().replace(/^[０-９]/, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))[0];
+  const code = String(value ?? '')[0];
   return code && ROAD_TYPES[code] ? code : null;
 }
 
@@ -127,6 +136,9 @@ export function trafficSource(url = TRAFFIC_TILES_URL) {
   return { type: 'vector', url: `pmtiles://${url}`, attribution: TRAFFIC_ATTRIBUTION };
 }
 
+/** Roads appear from this map zoom. Further out there are too many to read. */
+export const TRAFFIC_MIN_ZOOM = 6;
+
 // A missing or unreadable count becomes 0, which no real section has.
 const VEHICLES = [
   'case',
@@ -164,12 +176,19 @@ const round = { 'line-cap': 'round', 'line-join': 'round' };
 
 /** Layers to draw under the route, bottom first. Ids all start "traffic-". */
 export function trafficLayers() {
-  const base = { source: TRAFFIC_SOURCE_ID, 'source-layer': TRAFFIC_SOURCE_LAYER, type: 'line', minzoom: 6 };
+  const base = {
+    source: TRAFFIC_SOURCE_ID,
+    'source-layer': TRAFFIC_SOURCE_LAYER,
+    type: 'line',
+    minzoom: TRAFFIC_MIN_ZOOM,
+  };
   const roads = ['!', IS_MOTORWAY];
   return [
     {
       ...base,
       id: 'traffic-edge',
+      // Not under expressways: a white edge would make them stand out.
+      filter: roads,
       layout: { ...round, 'line-sort-key': VEHICLES },
       paint: { 'line-color': '#ffffff', 'line-opacity': 0.85, 'line-width': zoomed(byClass('width'), 2) },
     },

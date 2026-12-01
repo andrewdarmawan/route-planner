@@ -7,6 +7,7 @@ import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 import {
   TRAFFIC_CLASSES,
   TRAFFIC_HIT_LAYERS,
+  TRAFFIC_MIN_ZOOM,
   TRAFFIC_MOTORWAY,
   TRAFFIC_NO_COUNT,
   TRAFFIC_SOURCE_ID,
@@ -118,56 +119,77 @@ function roadPopupContent(road) {
 export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
   const toggle = $('traffic-toggle');
   const legend = $('legend');
+  const zoomHint = $('traffic-zoom-hint');
   buildLegend();
 
-  let added = false;
+  // For development and for anyone hosting their own copy of the tiles.
+  const url = setting.get('traffic-url') || TRAFFIC_TILES_URL;
+  const layerIds = trafficLayers().map((layer) => layer.id);
+
+  let wired = false;
   let failed = false;
   let popup = null;
 
-  function addToMap(map) {
-    if (added) return;
-    added = true;
+  const onMap = (map) => Boolean(map.getSource(TRAFFIC_SOURCE_ID));
 
+  function addLayers(map) {
     // PMTiles packs every tile into one file; this teaches the map to read
     // "pmtiles://" addresses by asking the server for the byte ranges it needs.
-    const protocol = new globalThis.pmtiles.Protocol();
-    maplibregl.addProtocol('pmtiles', protocol.tile);
+    // It gets a new reader each time, because a reader remembers a failed
+    // first request for as long as it lives.
+    maplibregl.removeProtocol('pmtiles');
+    maplibregl.addProtocol('pmtiles', new globalThis.pmtiles.Protocol().tile);
 
-    // For development and for anyone hosting their own copy of the tiles.
-    const url = setting.get('traffic-url') || TRAFFIC_TILES_URL;
     map.addSource(TRAFFIC_SOURCE_ID, trafficSource(url));
     const before = map.getLayer(below) ? below : undefined;
     for (const layer of trafficLayers()) map.addLayer(layer, before);
+  }
+
+  function removeLayers(map) {
+    for (const id of layerIds) if (map.getLayer(id)) map.removeLayer(id);
+    if (onMap(map)) map.removeSource(TRAFFIC_SOURCE_ID);
+  }
+
+  const roadsAt = (map, point) => {
+    if (!toggle.checked || !onMap(map)) return [];
+    const reach = 5;
+    return map.queryRenderedFeatures(
+      [
+        [point.x - reach, point.y - reach],
+        [point.x + reach, point.y + reach],
+      ],
+      { layers: TRAFFIC_HIT_LAYERS },
+    );
+  };
+
+  /** Listen to the map. Done once, the first time the layer is switched on. */
+  function wire(map) {
+    if (wired) return;
+    wired = true;
 
     map.on('error', (event) => {
       const about = `${event.sourceId ?? ''} ${event.error?.message ?? ''}`;
-      if (failed || !(event.sourceId === TRAFFIC_SOURCE_ID || about.includes(url))) return;
+      if (failed || !toggle.checked) return;
+      if (!(event.sourceId === TRAFFIC_SOURCE_ID || about.includes(url))) return;
       failed = true;
       document.body.dataset.traffic = 'failed';
-      toast('The traffic data could not be loaded. Check the connection, then switch Traffic off and on.');
+      toast('The traffic data could not be loaded. Check the connection, then switch Traffic off and on to try again.');
     });
 
     // Tells the tests, and anyone looking with the page inspector, that roads
-    // from the tiles have reached the screen.
+    // from the tiles have reached the screen. It stops looking once they have.
     map.on('idle', () => {
-      if (!toggle.checked || !map.isSourceLoaded(TRAFFIC_SOURCE_ID)) return;
+      if (!toggle.checked || Number(document.body.dataset.trafficRoads) > 0) return;
+      if (!onMap(map) || !map.isSourceLoaded(TRAFFIC_SOURCE_ID)) return;
       document.body.dataset.trafficRoads = String(map.queryRenderedFeatures({ layers: TRAFFIC_HIT_LAYERS }).length);
     });
 
-    const roadsAt = (point) => {
-      const reach = 5;
-      return map.queryRenderedFeatures(
-        [
-          [point.x - reach, point.y - reach],
-          [point.x + reach, point.y + reach],
-        ],
-        { layers: TRAFFIC_HIT_LAYERS },
-      );
-    };
+    map.on('zoom', () => {
+      zoomHint.hidden = map.getZoom() >= TRAFFIC_MIN_ZOOM;
+    });
 
     map.on('click', (event) => {
-      if (!toggle.checked) return;
-      const [feature] = roadsAt(event.point);
+      const [feature] = roadsAt(map, event.point);
       if (!feature) return;
       popup?.remove();
       popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' })
@@ -182,7 +204,7 @@ export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
       pending = event;
       requestAnimationFrame(() => {
         if (!pending) return;
-        map.getCanvas().style.cursor = roadsAt(pending.point).length ? 'pointer' : '';
+        map.getCanvas().style.cursor = roadsAt(map, pending.point).length ? 'pointer' : '';
         pending = null;
       });
     });
@@ -194,22 +216,27 @@ export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
     setting.set('traffic', on ? 'on' : null);
     const map = await mapReady;
     if (on) {
-      failed = false;
       try {
-        addToMap(map);
+        wire(map);
+        // After a failed load, start again from nothing so the tiles are
+        // really asked for a second time.
+        if (failed) removeLayers(map);
+        failed = false;
+        if (!onMap(map)) addLayers(map);
       } catch (error) {
         console.error('Could not add the traffic layer', error);
         toast('The traffic layer could not be added to the map.');
         return;
       }
+      zoomHint.hidden = map.getZoom() >= TRAFFIC_MIN_ZOOM;
     }
-    if (!added) return;
-    for (const { id } of trafficLayers()) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    if (!onMap(map)) return;
+    for (const id of layerIds) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     if (!on) {
       popup?.remove();
       map.getCanvas().style.cursor = '';
-      delete document.body.dataset.trafficRoads;
     }
+    delete document.body.dataset.trafficRoads;
     document.body.dataset.traffic = on ? 'on' : 'off';
   }
 
