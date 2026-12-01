@@ -2,7 +2,7 @@
 
 Personal cycling route tools for Firefox. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
-It can also colour main roads by how much traffic they carry. Planned next: opening Street View at a spot on the map, a rain radar layer, sakura and autumn colour layers, and the same layers inside Strava's route builder.
+It can also colour main roads by how much traffic they carry, and open Google Street View at any spot on the map. Planned next: a rain radar layer, sakura and autumn colour layers, and the same layers inside Strava's route builder.
 
 ## Try it
 
@@ -21,6 +21,7 @@ A temporary add-on is removed when Firefox restarts. See [Keeping it installed](
 - Offers four base maps: three from the Geospatial Information Authority of Japan (pale, standard, aerial photo) and OpenStreetMap. Zoomed out past about 300 km across, the Japanese maps hand over to OpenStreetMap (see [Map credits](#map-credits)).
 - Reads files in the encoding they declare, so Japanese names in Shift_JIS or EUC-JP files come out right.
 - Colours main roads by vehicles per day when **Traffic** is switched on (see [Traffic layer](#traffic-layer)).
+- Offers **Street View here** when you click the map (see [Street View](#street-view)).
 - Opens files you drop into the window or pick with **Open file**.
 - Keeps the last 10 routes so they can be reopened from the toolbar button.
 - Has a switch for automatic opening, on the page the toolbar button opens.
@@ -62,10 +63,17 @@ Things to know when reading it:
 
 The data is Japan's Road Traffic Census of 2021 (令和3年度 全国道路・街路交通情勢調査) from the Ministry of Land, Infrastructure, Transport and Tourism, under the Public Data License 1.0. The map tiles made from it are built and hosted by [shiwaku/mlit-road-traffic-census-converter](https://github.com/shiwaku/mlit-road-traffic-census-converter). The viewer reads that project's 655 MB tile file a few kilobytes at a time, only for the area on screen. If that host ever goes away, the same project publishes the file for download, and the viewer can be pointed at a copy (see [Development](#development)).
 
+## Street View
+
+Click anywhere on the map and a small popup offers **Street View here**. It opens Google Maps' Street View at that spot in a new tab. When the spot is on the route, the view faces the way the route runs. If Google has no imagery there, Google Maps opens on the map at that spot instead.
+
+Google does not allow Street View images to be drawn on a map that is not Google's, so the viewer only links to them. The link uses Google's documented [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started#street-view-action) format and needs no key.
+
 ## Privacy
 
 - Route files are stored only in the extension's local storage on your computer. The ten most recent are kept and older ones are deleted.
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
+- Nothing is sent to Google unless you follow a **Street View here** link, which opens Google Maps at that spot.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of Firefox's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives. The extension accepts such a file only from a page of the site that made it.
@@ -98,7 +106,7 @@ Release Firefox only keeps signed extensions. Either route works:
 
 ```sh
 npm install        # also needed before the commands below
-npm test           # unit tests: GPX parsing and totals, saved routes, the background script, the traffic layer
+npm test           # unit tests: GPX parsing and totals, saved routes, the background script, the map extras
 npm run test:e2e   # loads the extension into Firefox and downloads test files
 npm run lint       # checks the extension with Mozilla's web-ext
 npm run start      # runs Firefox with the extension loaded and live reload
@@ -122,7 +130,8 @@ extension/
   lib/captures.js        GPX files noticed in pages, held until Firefox closes (background only)
   viewer/                the viewer page: map, totals, profile, GPX parsing
   viewer/traffic.js      the traffic layer: its data, bands, colours and map layers
-  viewer/overlays.js     the layer switch, legend and road details on the page
+  viewer/overlays.js     the layer switch, legend, and the popup for a clicked spot
+  viewer/streetview.js   the Street View link
   vendor/maplibre/       MapLibre GL JS (BSD-3-Clause)
   vendor/pmtiles/        PMTiles (BSD-3-Clause), with the part of fflate it uses (MIT)
 test/

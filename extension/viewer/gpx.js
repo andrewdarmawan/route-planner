@@ -50,6 +50,33 @@ export function haversine(a, b) {
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(s)));
 }
 
+/** Compass direction from `a` to `b`, in degrees clockwise from north (0 to 360). */
+export function bearing(a, b) {
+  const dLon = (b.lon - a.lon) * RAD;
+  const y = Math.sin(dLon) * Math.cos(b.lat * RAD);
+  const x =
+    Math.cos(a.lat * RAD) * Math.sin(b.lat * RAD) -
+    Math.sin(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.cos(dLon);
+  return (Math.atan2(y, x) / RAD + 360) % 360;
+}
+
+/**
+ * Compass direction of travel at point `index` of an analysed route, taken
+ * from its neighbours on the same line, or null when it has none.
+ */
+export function headingAt(points, index) {
+  const here = points[index];
+  if (!here) return null;
+  const differs = (p) => p.lat !== here.lat || p.lon !== here.lon;
+  // Step outwards past repeated positions, without leaving this line.
+  let a = index;
+  while (a > 0 && points[a - 1].line === here.line && !differs(points[a])) a--;
+  let b = index;
+  while (b < points.length - 1 && points[b + 1].line === here.line && !differs(points[b])) b++;
+  if (!differs(points[a]) && !differs(points[b])) return null;
+  return bearing(points[a], points[b]);
+}
+
 function children(node, name) {
   const out = [];
   for (let c = node.firstChild; c; c = c.nextSibling) {

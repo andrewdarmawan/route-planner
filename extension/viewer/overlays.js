@@ -1,9 +1,12 @@
-// Extra map layers that can be switched on over the base map. For now there
-// is one: road traffic. This file is the part that touches the page and the
-// map; what the layer is and how it is drawn lives in traffic.js.
+// What the map offers beyond the route: the road traffic layer, and a popup
+// for the spot that was clicked, with a link to Street View and, when the
+// traffic layer is on, the numbers of the road there. This file is the part
+// that touches the page and the map; what the traffic layer is and how it is
+// drawn lives in traffic.js.
 
 import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 
+import { streetViewUrl } from './streetview.js';
 import {
   TRAFFIC_CLASSES,
   TRAFFIC_HIT_LAYERS,
@@ -104,18 +107,34 @@ function roadPopupContent(road) {
   return box;
 }
 
-// --------------------------------------------------------------- the layer
+// -------------------------------------------------------------- Street View
+
+function streetViewLink(lngLat, heading) {
+  const url = streetViewUrl({ lat: lngLat.lat, lon: lngLat.lng, heading });
+  if (!url) return null;
+  const link = element('a', 'street-view', 'Street View here');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.title = 'Opens Google Maps in a new tab';
+  return link;
+}
+
+// ------------------------------------------------------------------ wiring
 
 /**
- * Wire up the traffic switch.
+ * Wire up the traffic switch and the popup for a clicked spot.
  *
  * Nothing is requested from the traffic tile server until the layer is first
  * switched on.
  *
  * @param {Promise<import('../vendor/maplibre/maplibre-gl.mjs').Map>} mapReady resolves once the style has loaded
- * @param {{toast: (message: string) => void, below?: string}} options `below` is the id of the layer the roads go under
+ * @param {object} options
+ * @param {(message: string) => void} options.toast
+ * @param {(event: object) => number|null} [options.routeHeadingAt] the direction the route runs under a map click, if it is on the route
+ * @param {string} [options.below] the id of the layer the roads go under
  */
-export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
+export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, below = 'route-casing' }) {
   const toggle = $('traffic-toggle');
   const legend = $('legend');
   buildLegend();
@@ -123,6 +142,37 @@ export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
   let added = false;
   let failed = false;
   let popup = null;
+
+  const roadsAt = (map, point) => {
+    if (!added || !toggle.checked) return [];
+    const reach = 5;
+    return map.queryRenderedFeatures(
+      [
+        [point.x - reach, point.y - reach],
+        [point.x + reach, point.y + reach],
+      ],
+      { layers: TRAFFIC_HIT_LAYERS },
+    );
+  };
+
+  // A click on the map itself (not on a marker, which has its own popup)
+  // opens a small popup for that spot.
+  mapReady.then((map) => {
+    map.on('click', (event) => {
+      if (event.originalEvent?.target !== map.getCanvas()) return;
+      const box = element('div', 'spot-popup');
+      const [feature] = roadsAt(map, event.point);
+      if (feature) box.append(roadPopupContent(describeRoad(feature.properties)));
+      const link = streetViewLink(event.lngLat, routeHeadingAt(event));
+      if (link) box.append(link);
+      if (!box.childElementCount) return;
+      popup?.remove();
+      popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' })
+        .setLngLat(event.lngLat)
+        .setDOMContent(box)
+        .addTo(map);
+    });
+  });
 
   function addToMap(map) {
     if (added) return;
@@ -154,35 +204,13 @@ export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
       document.body.dataset.trafficRoads = String(map.queryRenderedFeatures({ layers: TRAFFIC_HIT_LAYERS }).length);
     });
 
-    const roadsAt = (point) => {
-      const reach = 5;
-      return map.queryRenderedFeatures(
-        [
-          [point.x - reach, point.y - reach],
-          [point.x + reach, point.y + reach],
-        ],
-        { layers: TRAFFIC_HIT_LAYERS },
-      );
-    };
-
-    map.on('click', (event) => {
-      if (!toggle.checked) return;
-      const [feature] = roadsAt(event.point);
-      if (!feature) return;
-      popup?.remove();
-      popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' })
-        .setLngLat(event.lngLat)
-        .setDOMContent(roadPopupContent(describeRoad(feature.properties)))
-        .addTo(map);
-    });
-
     let pending = null;
     map.on('mousemove', (event) => {
       if (!toggle.checked) return;
       pending = event;
       requestAnimationFrame(() => {
         if (!pending) return;
-        map.getCanvas().style.cursor = roadsAt(pending.point).length ? 'pointer' : '';
+        map.getCanvas().style.cursor = roadsAt(map, pending.point).length ? 'pointer' : '';
         pending = null;
       });
     });
@@ -206,7 +234,7 @@ export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
     if (!added) return;
     for (const { id } of trafficLayers()) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     if (!on) {
-      popup?.remove();
+      if (popup?.getElement()?.querySelector('.road-popup')) popup.remove();
       map.getCanvas().style.cursor = '';
       delete document.body.dataset.trafficRoads;
     }

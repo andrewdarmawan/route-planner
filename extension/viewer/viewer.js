@@ -17,7 +17,7 @@ import {
   requestSaveRoute,
   setAutoOpen,
 } from '../lib/store.js';
-import { GpxError, analyse, decodeGpxBytes, gradientAt, markerIntervalKm, parseGpx } from './gpx.js';
+import { GpxError, analyse, decodeGpxBytes, gradientAt, headingAt, markerIntervalKm, parseGpx } from './gpx.js';
 import { initOverlays } from './overlays.js';
 import { ElevationProfile } from './profile.js';
 
@@ -361,9 +361,10 @@ function setCursor(index) {
   }
 }
 
-function hoverFromMap(event) {
+/** Index of the route point under a map event, or -1 when the route is not there. */
+function routePointAt(event) {
   const { points, map } = state;
-  if (!points) return;
+  if (!points) return -1;
   const { lng, lat } = event.lngLat;
   const scale = Math.cos((lat * Math.PI) / 180);
   let best = -1;
@@ -377,10 +378,22 @@ function hoverFromMap(event) {
       best = i;
     }
   }
-  if (best < 0) return;
+  if (best < 0) return -1;
   const pixel = map.project([points[best].lon, points[best].lat]);
   const near = Math.hypot(pixel.x - event.point.x, pixel.y - event.point.y) <= 24;
-  setCursor(near ? best : null);
+  return near ? best : -1;
+}
+
+function hoverFromMap(event) {
+  if (!state.points) return;
+  const index = routePointAt(event);
+  setCursor(index < 0 ? null : index);
+}
+
+/** The direction the route runs under a map click, or null away from the route. */
+function routeHeadingAt(event) {
+  const index = routePointAt(event);
+  return index < 0 ? null : headingAt(state.points, index);
 }
 
 // ------------------------------------------------------------- the summary
@@ -613,7 +626,7 @@ async function start() {
     const basemapId = BASEMAPS.find((b) => b.id === savedBasemap())?.id ?? 'gsi-pale';
     $('basemap').value = basemapId;
     initMap(basemapId);
-    initOverlays(state.mapReady, { toast });
+    initOverlays(state.mapReady, { toast, routeHeadingAt });
   } catch (error) {
     console.error('The map could not start', error);
     toast('The map could not start in this browser. Totals and the profile still work.');
