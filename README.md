@@ -2,7 +2,7 @@
 
 Personal cycling route tools for Firefox. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
-It can also colour main roads by how much traffic they carry, and open Google Street View at any spot on the map. Planned next: a rain radar layer, sakura and autumn colour layers, and the same layers inside Strava's route builder.
+It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, and open Google Street View at any spot on the map. Planned next: sakura and autumn colour layers, and the same layers inside Strava's route builder.
 
 ## Try it
 
@@ -21,6 +21,7 @@ A temporary add-on is removed when Firefox restarts. See [Keeping it installed](
 - Offers four base maps: three from the Geospatial Information Authority of Japan (pale, standard, aerial photo) and OpenStreetMap. Zoomed out past about 300 km across, the Japanese maps hand over to OpenStreetMap (see [Map credits](#map-credits)).
 - Reads files in the encoding they declare, so Japanese names in Shift_JIS or EUC-JP files come out right.
 - Colours main roads by vehicles per day when **Traffic** is switched on (see [Traffic layer](#traffic-layer)).
+- Shows the rain radar for Japan when **Rain** is switched on, for the past hour and the next (see [Rain layer](#rain-layer)).
 - Offers **Street View here** when you click the map (see [Street View](#street-view)).
 - Opens files you drop into the window or pick with **Open file**.
 - Keeps the last 10 routes so they can be reopened from the toolbar button.
@@ -63,6 +64,19 @@ Things to know when reading it:
 
 The data is Japan's Road Traffic Census of 2021 (令和3年度 全国道路・街路交通情勢調査) from the Ministry of Land, Infrastructure, Transport and Tourism, under the Public Data License 1.0. The map tiles made from it are built and hosted by [shiwaku/mlit-road-traffic-census-converter](https://github.com/shiwaku/mlit-road-traffic-census-converter). The viewer reads that project's 655 MB tile file a few kilobytes at a time, only for the area on screen. If that host ever goes away, the same project publishes the file for download, and the viewer can be pointed at a copy (see [Development](#development)).
 
+## Rain layer
+
+Switch **Rain** on in the toolbar to draw the rain radar over the map. It starts on the newest picture. The slider steps through the past hour as measured and the next hour as forecast, five minutes at a time, and **Latest** goes back to now. While the layer is on, it looks for a newer picture every two and a half minutes.
+
+The pictures are the Japan Meteorological Agency's high-resolution precipitation nowcast (高解像度降水ナウキャスト), the same ones its [雨雲の動き](https://www.jma.go.jp/bosai/nowc/) page shows, in the agency's own colours. They cover Japan and the sea around it, and are drawn under the route and the traffic roads.
+
+What to keep in mind:
+
+- **This has not been tried against the real JMA site yet.** The machine it was built on cannot reach `www.jma.go.jp`, so it was tested against a stand-in site that answers the same addresses. If Rain shows "not available", that is the first thing to suspect.
+- **The addresses are not a documented service.** They are what JMA's own page requests. JMA allows its content to be reused with the source named, but it can change these addresses without notice. They are all in `extension/viewer/rain.js`.
+- **The legend's colours are JMA's standard rain scale as best known**, not read from the pictures. If a colour on the map is not in the legend, the legend is what is wrong.
+- **Zoomed in past about 150 km across, the pictures do not get sharper.** Each rain cell is then drawn as a visible square, which is honest about how fine the data is.
+
 ## Street View
 
 Click anywhere on the map and a small popup offers **Street View here**. It opens Google Maps' Street View at that spot in a new tab. When the spot is on the route, the view faces the way the route runs. Google shows the panorama nearest to that spot, so a click a little off a road still lands on it.
@@ -83,6 +97,7 @@ Google does not allow Street View images to be drawn on a map that is not Google
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
 - Nothing is sent to Google unless you follow a **Street View here** link, which opens Google Maps at that spot.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
+- While the rain layer is switched on, the viewer requests rain pictures and their time list from `www.jma.go.jp`, the Japan Meteorological Agency, which then sees the area too. Nothing is requested from it while the layer is off.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of Firefox's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - **Open in Strava** sends the route to Strava only when you click it. The extension hands the route only to the Strava tab that button opened. Inside that tab it passes the route to Strava's page as a message, so scripts running on Strava's page could see it too.
 - The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives. The extension accepts such a file only from a page of the site that made it.
@@ -95,6 +110,7 @@ The map shows the credit for whatever is on screen, in its bottom right corner.
 - The aerial photo is made from Landsat 8 images at zoom levels 9 to 13, and GSI asks for those sources to be named, so the credit grows to include them at those zooms.
 - GSI's tiles at zoom 8 and below are built from other organisations' data and each needs a longer credit of its own. The viewer does not use them: zoomed out that far, it draws OpenStreetMap instead, with OpenStreetMap's credit.
 - The traffic layer is credited as 「出典：国土交通省 令和3年度 全国道路・街路交通情勢調査」 with a note that the tiles were converted by shiwaku and are shown processed, which is what the Public Data License asks for.
+- The rain layer is credited as 「出典：気象庁ホームページ「雨雲の動き」を加工して表示」. JMA's [terms](https://www.jma.go.jp/jma/kishou/info/coment.html) ask for the source to be named and for a note when the content is processed, and drawing it see-through over another map is treated as that here.
 
 ## Keeping it installed
 
@@ -127,6 +143,8 @@ MapLibre GL JS and PMTiles are copied into `extension/vendor/` so the extension 
 
 The traffic layer reads its tiles from the address in `extension/viewer/traffic.js`. To try another copy without editing code, run `localStorage.setItem('traffic-url', 'https://…/file.pmtiles')` in the viewer page's console and reload. The tests use this to read `test/fixtures/traffic-sample.pmtiles`, a few made-up roads with the real tiles' layer and property names; `test/fixtures/make-traffic-sample.py` rebuilds it.
 
+The rain layer has the same kind of override: `localStorage.setItem('rain-url', 'https://…')` replaces `https://www.jma.go.jp/bosai/jmatile/data/nowc`. The end-to-end test uses it to stand in for JMA with its own time lists and tiles.
+
 ### Layout
 
 ```
@@ -141,7 +159,10 @@ extension/
   lib/captures.js        GPX files noticed in pages, held until Firefox closes (background only)
   viewer/                the viewer page: map, totals, profile, GPX parsing
   viewer/traffic.js      the traffic layer: its data, bands, colours and map layers
-  viewer/overlays.js     the layer switch, legend, and the popup for a clicked spot
+  viewer/overlays.js     the traffic switch and legend, and the popup for a clicked spot
+  viewer/rain.js         the rain layer: where its pictures come from and how its times are read
+  viewer/rain-layer.js   the rain switch, time slider and legend, and loading the pictures
+  viewer/dom.js          small page helpers the viewer's modules share
   viewer/streetview.js   the Street View link
   vendor/maplibre/       MapLibre GL JS (BSD-3-Clause)
   vendor/pmtiles/        PMTiles (BSD-3-Clause), with the part of fflate it uses (MIT)
@@ -157,5 +178,6 @@ test/
 - Files without elevation data show no profile yet.
 - Private windows are ignored.
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
+- The rain layer has been tested against a stand-in for JMA's site, not yet against the real one (see [Rain layer](#rain-layer)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.
 - Firefox only. The viewer page itself also runs in other browsers, but the download catching relies on Firefox features.

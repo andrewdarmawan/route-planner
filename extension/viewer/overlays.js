@@ -1,11 +1,13 @@
-// What the map offers beyond the route: the road traffic layer, and a popup
-// for the spot that was clicked, with a link to Street View and, when the
-// traffic layer is on, the numbers of the road there. This file is the part
-// that touches the page and the map; what the traffic layer is and how it is
-// drawn lives in traffic.js.
+// What the map offers beyond the route: the road traffic layer, the rain
+// layer (wired up in rain-layer.js), and a popup for the spot that was
+// clicked, with a link to Street View and, when the traffic layer is on, the
+// numbers of the road there. This file is the part that touches the page and
+// the map; what the traffic layer is and how it is drawn lives in traffic.js.
 
 import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 
+import { $, element, setting, showLegendSection } from './dom.js';
+import { initRain } from './rain-layer.js';
 import { streetViewUrl } from './streetview.js';
 import {
   TRAFFIC_CLASSES,
@@ -20,36 +22,8 @@ import {
   trafficSource,
 } from './traffic.js';
 
-const $ = (id) => document.getElementById(id);
-
-/** A setting kept between visits. Private windows may refuse storage. */
-const setting = {
-  get(key) {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set(key, value) {
-    try {
-      if (value === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-    } catch {
-      // The choice still applies to this visit.
-    }
-  },
-};
-
 const number = (value, digits = 0) =>
   value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-
-function element(tag, className, text) {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
 
 // ------------------------------------------------------------------ legend
 
@@ -140,9 +114,9 @@ function streetViewLink(lngLat, heading) {
  */
 export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, below = 'route-casing' }) {
   const toggle = $('traffic-toggle');
-  const legend = $('legend');
   const zoomHint = $('traffic-zoom-hint');
   buildLegend();
+  initRain(mapReady, { toast });
 
   // For development and for anyone hosting their own copy of the tiles.
   const url = setting.get('traffic-url') || TRAFFIC_TILES_URL;
@@ -205,10 +179,10 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
       if (dom?.detail > 1) return;
       // Waypoints have a popup of their own.
       if (dom?.target?.closest?.('.marker-waypoint')) return;
-      // With a popup open, a click on the map only closes it. The popup
-      // does that itself; opening another here would make it impossible to
-      // click a popup away.
-      if (popup?.isOpen()) return;
+      // With a popup open, this one or a waypoint's name, a click on the
+      // map only closes it. The popup does that itself; opening another
+      // here would make it impossible to click a popup away.
+      if (popup?.isOpen() || map.getContainer().querySelector('.maplibregl-popup')) return;
 
       // Looked up now, while the map is as it was when clicked.
       const [feature] = roadsAt(map, event.point);
@@ -260,7 +234,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
 
   async function apply() {
     const on = toggle.checked;
-    legend.hidden = !on;
+    showLegendSection('legend-traffic', on);
     setting.set('traffic', on ? 'on' : null);
     const map = await mapReady;
     if (on) {
