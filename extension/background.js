@@ -15,6 +15,7 @@
 import { findCapture, MAX_CAPTURE_CHARS, rememberCapture } from './lib/captures.js';
 import { describeRoute, saveRoute, sweepRoutes } from './lib/routes.js';
 import { baseName, ext, getAutoOpen, MAX_GPX_BYTES } from './lib/store.js';
+import { listenForStravaHandoffs } from './lib/strava.js';
 import { decodeGpxBytes, looksLikeGpx } from './viewer/gpx.js';
 
 const VIEWER = 'viewer/index.html';
@@ -160,6 +161,9 @@ ext.webRequest.onBeforeSendHeaders.addListener(
 ext.action.onClicked.addListener(() => {
   ext.tabs.create({ url: ext.runtime.getURL(VIEWER) });
 });
+
+// "Open in Strava" in the viewer (see lib/strava.js).
+listenForStravaHandoffs({ fromOwnPage });
 
 // Clear out saved routes that no list entry points at any more.
 sweepRoutes().catch((error) => console.error('Could not tidy saved routes', error));

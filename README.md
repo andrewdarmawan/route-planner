@@ -39,11 +39,20 @@ Files built in a page are held in case a download follows, in session storage th
 
 **Show in folder** appears only when Firefox's download list still has the file under the same name. Firefox renumbers downloads each time it starts, so after a restart the button may be missing for older routes.
 
+## Open in Strava
+
+**Open in Strava** in the viewer's toolbar opens Strava's route builder (`https://www.strava.com/maps/create`) in a new tab and loads the route into it through Strava's own GPX upload, as if you had clicked the upload button and picked the file. Strava does not keep it until you click **Save** there, so routes you only look at stay out of your Strava account.
+
+- You need to be signed in to Strava in Firefox. If Strava asks you to sign in first, the route waits for that tab for 10 minutes and loads when the route builder opens.
+- Each route loads once. Reloading the route builder does not load it again.
+- Strava's page is not ours, so the extension looks for its upload control by what it is called ("Upload", "Import", "GPX"). If Strava redesigns the page and the control cannot be found within 20 seconds, a note on the page says so, and you can upload the file by hand. `extension/content/strava/page-import.js` is the file to update then.
+
 ## Privacy
 
 - Route files are stored only in the extension's local storage on your computer. The ten most recent are kept and older ones are deleted.
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of Firefox's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
+- **Open in Strava** sends the route to Strava only when you click it. The route is handed only to the Strava tab that button opened.
 - The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives. The extension accepts such a file only from a page of the site that made it.
 
 ## Map credits
@@ -90,6 +99,8 @@ extension/
   manifest.json
   background.js          watches downloads and opens the viewer
   content/               the page scripts that notice GPX blobs
+  content/strava/        scripts on Strava's route builder: loading a route into its upload
+  lib/strava.js          "Open in Strava": hands a saved route to the route builder tab (background only)
   lib/store.js           reading saved routes and settings, from any page
   lib/routes.js          changing the saved routes (background script only)
   lib/captures.js        GPX files noticed in pages, held briefly (background only)
