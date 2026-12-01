@@ -35,7 +35,7 @@ Firefox does not let an extension read a downloaded file from disk. So the exten
 | A `data:` address | It decodes the address. |
 | Anything it cannot read back, such as a link that works once | The viewer opens and asks you to drop the file in. **Show the download in its folder** takes you to it. |
 
-Files built in a page are held for ten minutes in case a download follows, in session storage that Firefox clears when it closes. That storage holds about 10 MB in total, so only the three newest are kept and a file over 8 MB is not held at all; such a file opens the "drop it in" page instead. Nothing is held while automatic opening is switched off.
+Files built in a page are held in case a download follows, in session storage that Firefox clears when it closes. That storage holds about 10 MB in total, so only the three newest are kept and a file over 8 MB is not held at all; such a file opens the "drop it in" page instead. Nothing is held while automatic opening is switched off.
 
 **Show in folder** appears only when Firefox's download list still has the file under the same name. Firefox renumbers downloads each time it starts, so after a restart the button may be missing for older routes.
 
