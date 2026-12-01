@@ -220,8 +220,9 @@ export const TRAFFIC_HIT_LAYERS = ['traffic-roads', 'traffic-motorway'];
 /**
  * The roads drawn for a map where they lie on top of someone else's roads
  * and route, as on Strava's route builder: no white edge, thin, see-through,
- * and drawn as a pair of lines, one on each side of the road, so the road,
- * the route on it and the heatmap stay in sight between them. Ids and source
+ * and from zoom 12 drawn as a pair of lines, one on each side of the road,
+ * so the road, the route on it and the heatmap stay in sight between them
+ * (one thin line down the middle further out). Ids and source
  * as in trafficLayers(), plus a mirrored "-pair" layer for each.
  *
  * @param {{opacity?: number}} [options] how strongly the lines are drawn, 0.2 to 1
@@ -236,8 +237,11 @@ export function trafficBesideLayers({ opacity = 0.7 } = {}) {
     [15, 1.9, 5],
   ];
   const width = (w) => ['interpolate', ['linear'], ['zoom'], ...stops.flatMap(([z, f]) => [z, ['*', w, f * THIN]])];
-  const offset = (w, side) =>
-    ['interpolate', ['linear'], ['zoom'], ...stops.flatMap(([z, f, gap]) => [z, ['*', side, ['+', ['*', w, (f * THIN) / 2], gap]]])];
+  // Further out than PAIR_FROM, one line down the road's middle: the gap could
+  // not hold a route there, and two lines would tangle on hairpins and loops.
+  const PAIR_FROM = 12;
+  const at = (w, f, gap, side) => ['*', side, ['+', ['*', w, (f * THIN) / 2], gap]];
+  const offset = (w, side) => ['interpolate', ['linear'], ['zoom'], PAIR_FROM - 0.01, 0, PAIR_FROM, at(w, 1.225, 3.5, side), 15, at(w, 1.9, 5, side)];
   const base = {
     source: TRAFFIC_SOURCE_ID,
     'source-layer': TRAFFIC_SOURCE_LAYER,
@@ -247,6 +251,7 @@ export function trafficBesideLayers({ opacity = 0.7 } = {}) {
   const motorway = (side) => ({
     ...base,
     id: side > 0 ? 'traffic-motorway' : 'traffic-motorway-pair',
+    ...(side > 0 ? {} : { minzoom: PAIR_FROM }),
     filter: IS_MOTORWAY,
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
     paint: {
@@ -260,8 +265,10 @@ export function trafficBesideLayers({ opacity = 0.7 } = {}) {
   const roads = (side) => ({
     ...base,
     id: side > 0 ? 'traffic-roads' : 'traffic-roads-pair',
+    ...(side > 0 ? {} : { minzoom: PAIR_FROM }),
     filter: ['!', IS_MOTORWAY],
-    layout: { ...round, 'line-sort-key': VEHICLES },
+    // Butt ends: round ends of see-through sections overlap into dark dots where they meet.
+    layout: { 'line-cap': 'butt', 'line-join': 'round', 'line-sort-key': VEHICLES },
     paint: {
       'line-color': byClass('color'),
       'line-width': width(byClass('width')),

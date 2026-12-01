@@ -236,4 +236,7 @@ test('the roads drawn over another map are thin, see-through and beside the road
   const motorways = layers.filter((l) => l.id.startsWith('traffic-motorway'));
   assert.equal(motorways.length, 2);
   for (const m of motorways) assert.deepEqual(m.paint['line-dasharray'], [2, 1.5]);
+  // Zoomed out, one line down the middle: no offset, and no second line.
+  assert.equal(evaluate(roads.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 20000 }, 10), 0);
+  for (const id of ['traffic-roads-pair', 'traffic-motorway-pair']) assert.equal(layers.find((l) => l.id === id).minzoom, 12);
 });
