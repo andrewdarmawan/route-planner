@@ -54,9 +54,9 @@ jobs:
     # Long enough for the slow Geofabrik fallback below (about 65 minutes).
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -85,7 +85,10 @@ jobs:
           ls -l japan.osm.pbf
 
       - name: Keep the places the layer shows
+        # One of the filters has a * in it (a name holding 道の駅), which the
+        # shell must hand to osmium as it is.
         run: |
+          set -o noglob
           osmium tags-filter japan.osm.pbf $(node scripts/shops/build.mjs filters) -o places.osm.pbf
           osmium export places.osm.pbf -f geojsonseq --add-unique-id=type_id -o places.geojsonseq
 
@@ -133,7 +136,7 @@ jobs:
             --min sakura=1000 --min ginkgo=200 --min maple=100 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: map-data
           path: out/*.json
@@ -152,7 +155,7 @@ jobs:
       group: data-branch
       cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: map-data
           path: out

@@ -101,7 +101,8 @@ The data is from [OpenStreetMap](https://www.openstreetmap.org/copyright). It co
 What to keep in mind:
 
 - **It is up to a month old, and only as good as OpenStreetMap.** A store that closed last week may still be shown, a new one may be missing, and opening hours are mapped for some places only. The legend shows the date of the data.
-- **A michi-no-eki is found by its name.** OpenStreetMap has no tag of its own for them, so the layer takes rest areas and service areas whose name says 道の駅. One that is mapped some other way is missed: on 1 December 2026 the rule found about 1,000 of the roughly 1,230 that exist. A station mapped more than once (its building, its grounds, its car park) is shown once.
+- **A michi-no-eki is found by its name.** OpenStreetMap has no tag of its own for them, so the layer takes rest areas and service areas whose name says 道の駅, and tourist information points and car parks named that way where a station is mapped as nothing else. A shop or restaurant inside a station is not taken for the station, so one mapped only as a shop is still missed. On 1 December 2026 the rest areas alone gave about 1,000 of the roughly 1,230 that exist. A station mapped more than once (its building, its grounds, its car parks) is shown once, as the rest area if there is one.
+- **A store mapped twice is shown once.** Some stores are in OpenStreetMap as a point and again as their building. Two stores of one chain within 25 m of each other are taken for one store, and the one with opening hours is kept.
 - **Chains are told apart by the brand and name tags.** A store with neither gets the plain C badge.
 - **Until the job has run once on the main branch, there is no file**, and the layer says "Not available".
 
