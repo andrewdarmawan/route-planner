@@ -318,6 +318,76 @@ try {
     await closeTabAndReturn(siteHandle);
   });
 
+  await step('clicking the map offers Street View at that spot, facing along the route on the route', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    await driver.findElement(By.id('file-input')).sendKeys(fixture);
+    await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+    const webgl = await driver.executeScript(
+      "return Boolean(document.createElement('canvas').getContext('webgl2'))",
+    );
+    if (!webgl) {
+      console.log('        (this Firefox has no WebGL, so there is no map to click; try HEADED=1)');
+    } else {
+      await driver.wait(until.elementLocated(By.css('body[data-map="ready"]')), 15000);
+      await driver.wait(async () => (await driver.findElements(By.css('.marker-km'))).length >= 3, 15000);
+      await driver.sleep(500);
+      const clickAt = async (x, y) => {
+        await driver.actions().move({ x: Math.round(x), y: Math.round(y) }).click().perform();
+        const link = await driver.wait(until.elementLocated(By.css('.spot-popup a.street-view')), 5000);
+        const url = new URL(await link.getAttribute('href'));
+        assert.equal(await link.getAttribute('target'), '_blank');
+        assert.equal(`${url.origin}${url.pathname}`, 'https://www.google.com/maps/@');
+        assert.equal(url.searchParams.get('api'), '1');
+        assert.equal(url.searchParams.get('map_action'), 'pano');
+        const [lat, lon] = url.searchParams.get('viewpoint').split(',').map(Number);
+        return { lat, lon, heading: url.searchParams.get('heading') };
+      };
+
+      const popups = async () => (await driver.findElements(By.css('.spot-popup'))).length;
+      const centreOf = (selector) =>
+        driver.executeScript(
+          `const r = document.querySelector(arguments[0]).getBoundingClientRect();
+           return [r.left + r.width / 2, r.top + r.height / 2];`,
+          selector,
+        );
+
+      // The middle of the window is inside the loop, away from the route.
+      const size = await driver.executeScript('return [window.innerWidth, window.innerHeight]');
+      const [midX, midY] = [size[0] / 2, size[1] / 2];
+      const middle = await clickAt(midX, midY);
+      assert.ok(middle.lat > 35.94 && middle.lat < 36.05, `latitude ${middle.lat}`);
+      assert.ok(middle.lon > 139.08 && middle.lon < 139.23, `longitude ${middle.lon}`);
+      assert.equal(middle.heading, null, 'no direction away from the route');
+
+      // With a popup open, a click on the map closes it and opens no other.
+      await driver.actions().move({ x: Math.round(midX + 60), y: Math.round(midY) }).click().perform();
+      await driver.sleep(700);
+      assert.equal(await popups(), 0, 'a click on the map should only close the popup');
+
+      // A double-click zooms the map and leaves no popup behind.
+      await driver.actions().move({ x: Math.round(midX), y: Math.round(midY) }).doubleClick().perform();
+      await driver.sleep(1200);
+      assert.equal(await popups(), 0, 'a double-click left a popup open');
+
+      // A distance marker sits on the route and lets clicks through.
+      const marker = await centreOf('.marker-km');
+      const onRoute = await clickAt(marker[0], marker[1]);
+      assert.match(onRoute.heading ?? '', /^\d{1,3}$/, 'the link faces along the route');
+      assert.equal(await popups(), 1);
+
+      // The start dot is a marker too, and Street View at the start is a likely wish.
+      await driver.actions().move({ x: Math.round(midX), y: Math.round(midY) }).click().perform();
+      await driver.sleep(700);
+      assert.equal(await popups(), 0);
+      const start = await centreOf('.marker-start');
+      const atStart = await clickAt(start[0], start[1]);
+      assert.match(atStart.heading ?? '', /^\d{1,3}$/, 'the start faces along the route');
+      await screenshot('viewer-street-view');
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
   await step('the traffic layer loads only when switched on, and draws roads from the tiles', async () => {
     await driver.switchTo().newWindow('tab');
     await driver.get(`${viewerOrigin}/viewer/index.html`);

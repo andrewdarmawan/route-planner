@@ -17,7 +17,7 @@ import {
   requestSaveRoute,
   setAutoOpen,
 } from '../lib/store.js';
-import { GpxError, analyse, decodeGpxBytes, gradientAt, markerIntervalKm, parseGpx } from './gpx.js';
+import { GpxError, analyse, decodeGpxBytes, gradientAt, markerIntervalKm, nearestOnRoute, parseGpx } from './gpx.js';
 import { initOverlays } from './overlays.js';
 import { ElevationProfile } from './profile.js';
 
@@ -361,26 +361,25 @@ function setCursor(index) {
   }
 }
 
-function hoverFromMap(event) {
+/** The spot on the route under a map event, or null when the route is not there. */
+function routeSpotAt(event) {
   const { points, map } = state;
-  if (!points) return;
-  const { lng, lat } = event.lngLat;
-  const scale = Math.cos((lat * Math.PI) / 180);
-  let best = -1;
-  let bestDist = Infinity;
-  for (let i = 0; i < points.length; i++) {
-    const dx = (points[i].lon - lng) * scale;
-    const dy = points[i].lat - lat;
-    const dist = dx * dx + dy * dy;
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = i;
-    }
-  }
-  if (best < 0) return;
-  const pixel = map.project([points[best].lon, points[best].lat]);
+  if (!points) return null;
+  const spot = nearestOnRoute(points, { lat: event.lngLat.lat, lon: event.lngLat.lng });
+  if (!spot) return null;
+  const pixel = map.project([spot.lon, spot.lat]);
   const near = Math.hypot(pixel.x - event.point.x, pixel.y - event.point.y) <= 24;
-  setCursor(near ? best : null);
+  return near ? spot : null;
+}
+
+function hoverFromMap(event) {
+  if (!state.points) return;
+  setCursor(routeSpotAt(event)?.index ?? null);
+}
+
+/** The direction the route runs under a map click, or null away from the route. */
+function routeHeadingAt(event) {
+  return routeSpotAt(event)?.heading ?? null;
 }
 
 // ------------------------------------------------------------- the summary
@@ -616,7 +615,7 @@ async function start() {
     const basemapId = BASEMAPS.find((b) => b.id === savedBasemap())?.id ?? 'gsi-pale';
     $('basemap').value = basemapId;
     initMap(basemapId);
-    initOverlays(state.mapReady, { toast });
+    initOverlays(state.mapReady, { toast, routeHeadingAt });
   } catch (error) {
     console.error('The map could not start', error);
     toast('The map could not start in this browser. Totals and the profile still work.');

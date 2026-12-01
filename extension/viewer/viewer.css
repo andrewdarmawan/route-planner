@@ -523,7 +523,6 @@ button.primary {
 .road-popup strong {
   display: block;
   font-size: 14px;
-  padding-right: 14px;
   overflow-wrap: anywhere;
 }
 
@@ -565,4 +564,33 @@ button.primary {
 
 .maplibregl-ctrl-attrib {
   color: #1b1f23;
+}
+
+/* The popup for a clicked spot: road details, if any, then the Street View link. */
+
+.spot-popup {
+  color: #1b1f23;
+  font-size: 13px;
+  padding-right: 12px;
+}
+
+.spot-popup .road-popup {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(27, 31, 35, 0.14);
+}
+
+.spot-popup .street-view {
+  color: #1c6fd4;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.spot-popup .street-view::after {
+  content: ' \2197';
+}
+
+.spot-popup .street-view:hover {
+  text-decoration: underline;
 }

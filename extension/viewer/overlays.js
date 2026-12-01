@@ -1,9 +1,12 @@
-// Extra map layers that can be switched on over the base map. For now there
-// is one: road traffic. This file is the part that touches the page and the
-// map; what the layer is and how it is drawn lives in traffic.js.
+// What the map offers beyond the route: the road traffic layer, and a popup
+// for the spot that was clicked, with a link to Street View and, when the
+// traffic layer is on, the numbers of the road there. This file is the part
+// that touches the page and the map; what the traffic layer is and how it is
+// drawn lives in traffic.js.
 
 import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 
+import { streetViewUrl } from './streetview.js';
 import {
   TRAFFIC_CLASSES,
   TRAFFIC_HIT_LAYERS,
@@ -105,18 +108,37 @@ function roadPopupContent(road) {
   return box;
 }
 
-// --------------------------------------------------------------- the layer
+// -------------------------------------------------------------- Street View
+
+/** How long a click waits before it counts as a single click. */
+const DOUBLE_CLICK_MS = 250;
+
+function streetViewLink(lngLat, heading) {
+  const url = streetViewUrl({ lat: lngLat.lat, lon: lngLat.lng, heading });
+  if (!url) return null;
+  const link = element('a', 'street-view', 'Street View here');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.title = 'Opens Google Maps in a new tab';
+  return link;
+}
+
+// ------------------------------------------------------------------ wiring
 
 /**
- * Wire up the traffic switch.
+ * Wire up the traffic switch and the popup for a clicked spot.
  *
  * Nothing is requested from the traffic tile server until the layer is first
  * switched on.
  *
  * @param {Promise<import('../vendor/maplibre/maplibre-gl.mjs').Map>} mapReady resolves once the style has loaded
- * @param {{toast: (message: string) => void, below?: string}} options `below` is the id of the layer the roads go under
+ * @param {object} options
+ * @param {(message: string) => void} options.toast
+ * @param {(event: object) => number|null} [options.routeHeadingAt] the direction the route runs under a map click, if it is on the route
+ * @param {string} [options.below] the id of the layer the roads go under
  */
-export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
+export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, below = 'route-casing' }) {
   const toggle = $('traffic-toggle');
   const legend = $('legend');
   const zoomHint = $('traffic-zoom-hint');
@@ -162,7 +184,43 @@ export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
     );
   };
 
-  /** Listen to the map. Done once, the first time the layer is switched on. */
+  // A single click on the map opens a small popup for that spot.
+  mapReady.then((map) => {
+    let waiting = null;
+
+    function openPopup(lngLat, feature, heading) {
+      const box = element('div', 'spot-popup');
+      if (feature) box.append(roadPopupContent(describeRoad(feature.properties)));
+      const link = streetViewLink(lngLat, heading);
+      if (link) box.append(link);
+      if (!box.childElementCount) return;
+      popup?.remove();
+      popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' }).setLngLat(lngLat).setDOMContent(box).addTo(map);
+    }
+
+    map.on('click', (event) => {
+      clearTimeout(waiting);
+      const dom = event.originalEvent;
+      // The second click of a double-click, which zooms the map.
+      if (dom?.detail > 1) return;
+      // Waypoints have a popup of their own.
+      if (dom?.target?.closest?.('.marker-waypoint')) return;
+      // With a popup open, a click on the map only closes it. The popup
+      // does that itself; opening another here would make it impossible to
+      // click a popup away.
+      if (popup?.isOpen()) return;
+
+      // Looked up now, while the map is as it was when clicked.
+      const [feature] = roadsAt(map, event.point);
+      const heading = routeHeadingAt(event);
+      const { lngLat } = event;
+      // Wait to see whether this turns out to be a double-click.
+      waiting = setTimeout(() => openPopup(lngLat, feature, heading), DOUBLE_CLICK_MS);
+    });
+    map.on('dblclick', () => clearTimeout(waiting));
+  });
+
+  /** Listen to the map for the traffic layer. Done once, the first time it is switched on. */
   function wire(map) {
     if (wired) return;
     wired = true;
@@ -186,16 +244,6 @@ export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
 
     map.on('zoom', () => {
       zoomHint.hidden = map.getZoom() >= TRAFFIC_MIN_ZOOM;
-    });
-
-    map.on('click', (event) => {
-      const [feature] = roadsAt(map, event.point);
-      if (!feature) return;
-      popup?.remove();
-      popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' })
-        .setLngLat(event.lngLat)
-        .setDOMContent(roadPopupContent(describeRoad(feature.properties)))
-        .addTo(map);
     });
 
     let pending = null;
@@ -233,7 +281,7 @@ export function initOverlays(mapReady, { toast, below = 'route-casing' }) {
     if (!onMap(map)) return;
     for (const id of layerIds) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     if (!on) {
-      popup?.remove();
+      if (popup?.getElement()?.querySelector('.road-popup')) popup.remove();
       map.getCanvas().style.cursor = '';
     }
     delete document.body.dataset.trafficRoads;
