@@ -12,7 +12,7 @@
 // It is also the only place that changes the list of saved routes; viewer
 // pages send their saves here (see lib/store.js).
 
-import { findCapture, MAX_CAPTURE_CHARS, rememberCapture } from './lib/captures.js';
+import { clearCaptures, findCapture, MAX_CAPTURE_CHARS, rememberCapture } from './lib/captures.js';
 import { describeRoute, saveRoute, sweepRoutes } from './lib/routes.js';
 import { baseName, ext, getAutoOpen, MAX_GPX_BYTES } from './lib/store.js';
 import { listenForStravaHandoffs } from './lib/strava.js';
@@ -78,6 +78,13 @@ ext.runtime.onMessage.addListener((message, sender) => {
       return describeRoute(message.id, { title: message.title, distance: message.distance });
     default:
       return undefined;
+  }
+});
+
+// Switching automatic opening off also forgets what was already captured.
+ext.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.autoOpen?.newValue === false) {
+    clearCaptures().catch((error) => console.error('Could not clear GPX blobs', error));
   }
 });
 

@@ -18,6 +18,7 @@ import {
   setAutoOpen,
 } from '../lib/store.js';
 import { GpxError, analyse, decodeGpxBytes, gradientAt, markerIntervalKm, parseGpx } from './gpx.js';
+import { initOverlays } from './overlays.js';
 import { ElevationProfile } from './profile.js';
 
 const $ = (id) => document.getElementById(id);
@@ -615,6 +616,7 @@ async function start() {
     const basemapId = BASEMAPS.find((b) => b.id === savedBasemap())?.id ?? 'gsi-pale';
     $('basemap').value = basemapId;
     initMap(basemapId);
+    initOverlays(state.mapReady, { toast });
   } catch (error) {
     console.error('The map could not start', error);
     toast('The map could not start in this browser. Totals and the profile still work.');

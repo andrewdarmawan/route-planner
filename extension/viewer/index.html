@@ -23,10 +23,21 @@
         <span>Map</span>
         <select id="basemap"></select>
       </label>
+      <label class="toggle" title="Colour main roads by how many vehicles use them in a day">
+        <input id="traffic-toggle" type="checkbox" />
+        <span>Traffic</span>
+      </label>
       <button id="show-file" type="button" hidden>Show in folder</button>
       <button id="open-in-strava" type="button" hidden title="Open this route in Strava's route builder. Strava keeps it only if you click Save there.">Open in Strava</button>
       <input id="file-input" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden />
     </div>
+
+    <aside id="legend" class="card" hidden aria-label="Traffic legend">
+      <h2>Vehicles a day</h2>
+      <ul id="legend-list"></ul>
+      <p id="traffic-zoom-hint" class="hint" hidden>Zoom in to see the roads.</p>
+      <p>Roads without colour were not counted. Those are mostly small local roads. Click a road for its numbers.</p>
+    </aside>
 
     <section id="profile-panel" class="card" hidden aria-label="Elevation profile">
       <div id="profile-readout"></div>
@@ -51,6 +62,7 @@
     <div id="drop-hint" hidden>Drop the GPX file to view it</div>
     <div id="toast" role="status" hidden></div>
 
+    <script src="../vendor/pmtiles/pmtiles.js"></script>
     <script type="module" src="viewer.js"></script>
     <script type="module" src="strava.js"></script>
   </body>

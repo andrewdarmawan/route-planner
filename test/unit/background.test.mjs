@@ -90,6 +90,18 @@ test('nothing is captured while automatic opening is off', async () => {
   assert.equal(fake.tabs.length, 0);
 });
 
+test('switching automatic opening off forgets what was captured', async () => {
+  fake.send({ type: 'gpx-blob', url: BLOB, text: gpx }, pageSender());
+  await waitFor(() => fake.session.has(captureKey));
+
+  await fake.browser.storage.local.set({ autoOpen: true });
+  await settle();
+  assert.ok(fake.session.has(captureKey), 'switching it on changes nothing');
+
+  await fake.browser.storage.local.set({ autoOpen: false });
+  await waitFor(() => fake.session.size === 0);
+});
+
 test('a blob download with no capture asks for the file instead', async () => {
   fake.downloads.set(5, { id: 5, url: 'blob:https://example.org/unknown', filename: '/tmp/ride.gpx', mime: '', exists: true });
   fake.finishDownload(5);
