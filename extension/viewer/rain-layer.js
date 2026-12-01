@@ -87,6 +87,20 @@ export function initRain(mapReady, { toast }) {
     return response.blob();
   }
 
+  /** Parent pictures on their way: the four tiles cut from one share a single request. */
+  const parents = new Map();
+
+  function fetchParent(frame, z, x, y) {
+    const key = rainTileUrl(base, frame, z, x, y);
+    let pending = parents.get(key);
+    if (!pending) {
+      // Not tied to one tile's cancel signal: the others still want it.
+      pending = fetchTile(frame, z, x, y).finally(() => parents.delete(key));
+      parents.set(key, pending);
+    }
+    return pending;
+  }
+
   /** One frame's picture for tile z/x/y, or null where there is none. */
   async function picture(frame, z, x, y, signal) {
     if (z % 2 === 0) {
@@ -97,7 +111,7 @@ export function initRain(mapReady, { toast }) {
     // blank picture (200, not 404), so cut this tile out of its parent.
     if (z <= RAIN_MIN_ZOOM) return null;
     const parent = parentTile(z, x, y);
-    const file = await fetchTile(frame, parent.z, parent.x, parent.y, signal);
+    const file = await fetchParent(frame, parent.z, parent.x, parent.y);
     if (!file) return null;
     const half = TILE / 2;
     return createImageBitmap(file, parent.left * half, parent.top * half, half, half, {

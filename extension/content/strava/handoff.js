@@ -128,7 +128,9 @@
 
   ext.runtime
     .sendMessage({ type: 'strava-take-handoff' })
-    .then((route) => {
+    .then((reply) => {
+      // Answers come in an envelope; see lib/messages.js.
+      const route = reply?.ok === true ? reply.value : null;
       if (route && typeof route.text === 'string') return send(route);
       return undefined;
     })

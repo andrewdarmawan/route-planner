@@ -49,17 +49,27 @@ export async function setAutoOpen(value) {
 // ------------------------------------------- asking the background to write
 
 /**
+ * Send a message to the background script and wait for its answer. Answers
+ * come in an envelope; see lib/messages.js.
+ */
+export async function ask(message) {
+  const reply = await ext.runtime.sendMessage(message);
+  if (!reply || reply.ok !== true) throw new Error(reply?.error ?? 'The extension did not answer');
+  return reply.value;
+}
+
+/**
  * Save a route opened in a page and put it at the top of the recent list.
  * @param {{text: string, fileName: string|null}} route
  * @returns {Promise<string>} the id to open it with
  */
 export function requestSaveRoute({ text, fileName }) {
-  return ext.runtime.sendMessage({ type: 'save-route', route: { text, fileName } });
+  return ask({ type: 'save-route', route: { text, fileName } });
 }
 
 /** Remember the title and length shown in the recent list. */
 export function requestDescribeRoute(id, { title, distance }) {
-  return ext.runtime.sendMessage({ type: 'describe-route', id, title, distance });
+  return ask({ type: 'describe-route', id, title, distance });
 }
 
 // ---------------------------------------------------------------- downloads
@@ -68,7 +78,8 @@ export function requestDescribeRoute(id, { title, distance }) {
  * The download a saved route came from, or null when it cannot be trusted.
  *
  * Firefox numbers downloads from scratch each time it starts, so a stored id
- * can later belong to a different file. The id is only used when the file it
+ * can later belong to a different file. (Chrome keeps its numbers, and the
+ * same check does no harm there.) The id is only used when the file it
  * points at is still the one that was recorded.
  *
  * @param {number|null} id

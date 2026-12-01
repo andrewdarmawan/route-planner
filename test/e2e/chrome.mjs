@@ -1,0 +1,382 @@
+// End-to-end test for Chrome: loads the Chrome build into Chromium, downloads
+// GPX files in the ways websites offer them, and checks the parts that differ
+// from Firefox: the background service worker (and that stopping it loses
+// nothing), messages to it, reading other sites without CORS, and the
+// OpenStreetMap User-Agent rule.
+//
+//   npm run test:e2e:chrome
+//
+// It needs a Chromium that still accepts --load-extension, which Google
+// Chrome itself no longer does. `npx playwright install chromium` gets one;
+// set CHROME_BIN to use another. Set HEADED=1 to watch it run.
+
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { chromium } from 'playwright';
+
+import { fixture, gpx, JAPANESE_NAME, jmaTime, rainNow, requests, root, server, site, stravaPage } from './site.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const artifacts = join(here, '.tmp');
+const extensionDir = join(root, 'dist', 'chrome');
+const sitePort = new URL(site).port;
+
+const profile = await mkdtemp(join(tmpdir(), 'route-planner-chrome-'));
+const downloads = await mkdtemp(join(tmpdir(), 'route-planner-downloads-'));
+await mkdir(artifacts, { recursive: true });
+
+const context = await chromium.launchPersistentContext(profile, {
+  // The full browser in its headless mode; the old headless shell has no extensions.
+  channel: process.env.CHROME_BIN ? undefined : 'chromium',
+  executablePath: process.env.CHROME_BIN || undefined,
+  headless: !process.env.HEADED,
+  viewport: { width: 1280, height: 800 },
+  args: [
+    `--disable-extensions-except=${extensionDir}`,
+    `--load-extension=${extensionDir}`,
+    // Only the test website is used. OpenStreetMap's tile host name is
+    // pointed at it, to see the User-Agent that host would be sent.
+    '--no-proxy-server',
+    `--host-resolver-rules=MAP tile.openstreetmap.org 127.0.0.1:${sitePort}`,
+  ],
+});
+
+// ----------------------------------------------------------------- helpers
+
+const results = [];
+let lastPage = null;
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`ok      ${name}`);
+  } catch (error) {
+    results.push({ name, ok: false });
+    console.log(`FAILED  ${name}\n        ${String(error.message).split('\n').slice(0, 6).join('\n        ')}`);
+    await lastPage?.screenshot({ path: join(artifacts, `chrome-failed-${results.length}.png`) }).catch(() => {});
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(check, message, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(message);
+    await sleep(100);
+  }
+}
+
+/** Run `action` and return the tab it opens. */
+async function newTabAfter(action) {
+  const opened = context.waitForEvent('page', { timeout: 15000 }).catch(() => null);
+  await action();
+  const page = await opened;
+  assert.ok(page, 'no tab opened');
+  lastPage = page;
+  return page;
+}
+
+async function noNewTabAfter(action, waitMs = 4000) {
+  const before = context.pages().length;
+  await action();
+  await sleep(waitMs);
+  assert.equal(context.pages().length, before, 'a tab opened unexpectedly');
+}
+
+async function expectRoute(viewer, { fileName, name = 'Chichibu test loop' }) {
+  await viewer.waitForSelector('body[data-route="ready"]', { timeout: 15000 });
+  assert.match(viewer.url(), /^chrome-extension:\/\/[a-p]{32}\/viewer\/index\.html\?id=/);
+  assert.equal(await viewer.locator('#route-name').textContent(), name);
+  assert.match(await viewer.locator('#route-source').textContent(), new RegExp(fileName));
+  const stats = (await viewer.locator('#stats').textContent()).replace(/\s+/g, ' ');
+  assert.match(stats, /37\.3 ?km/i);
+  assert.match(stats, /499 ?m/);
+}
+
+const data = (page, name) => page.evaluate((key) => document.body.dataset[key], name);
+
+const extensionWorker = () => context.serviceWorkers().find((w) => w.url().startsWith('chrome-extension://')) ?? null;
+
+/**
+ * Stop the service worker, as Chrome does after half a minute with nothing
+ * to do. `extensionPage` is any open page of the extension.
+ */
+async function stopWorker(extensionPage) {
+  const session = await context.newCDPSession(extensionPage);
+  const stopped = new Promise((resolve) => {
+    session.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+      if (versions.some((v) => v.runningStatus === 'stopped')) resolve(true);
+    });
+  });
+  await session.send('ServiceWorker.enable');
+  await session.send('ServiceWorker.stopAllWorkers');
+  assert.ok(await Promise.race([stopped, sleep(10000).then(() => false)]), 'the service worker did not stop');
+  await session.detach();
+}
+
+// -------------------------------------------------------------------- tests
+
+try {
+  const started = extensionWorker() ?? (await context.waitForEvent('serviceworker', { timeout: 15000 }));
+  // Not `new URL(…).origin`: Node gives "null" for this scheme.
+  const viewerUrl = started.url().replace(/background\.js$/, 'viewer/index.html');
+
+  const sitePage = context.pages()[0] ?? (await context.newPage());
+  // Playwright renames downloads by default; keep the names websites give them.
+  const browserSession = await context.newCDPSession(sitePage);
+  await browserSession.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+  await sitePage.goto(site);
+  await sitePage.waitForSelector('body[data-ready="yes"]');
+
+  const openViewer = async () => {
+    const page = await context.newPage();
+    lastPage = page;
+    await page.goto(viewerUrl);
+    return page;
+  };
+  const openFixture = async (page) => {
+    await page.setInputFiles('#file-input', fixture);
+    await page.waitForSelector('body[data-route="ready"]', { timeout: 10000 });
+    await page.waitForSelector('body[data-map="ready"]', { timeout: 15000 });
+  };
+
+  await step('the Chrome build loads, with its background script as a service worker', async () => {
+    assert.match(started.url(), /^chrome-extension:\/\/[a-p]{32}\/background\.js$/);
+    const manifest = await started.evaluate(() => chrome.runtime.getManifest());
+    assert.equal(manifest.background.service_worker, 'background.js');
+    assert.ok(!manifest.permissions.includes('webRequestBlocking'));
+  });
+
+  await step('a direct link to a .gpx file opens the viewer', async () => {
+    const viewer = await newTabAfter(() => sitePage.click('#direct'));
+    await expectRoute(viewer, { fileName: 'route.*\\.gpx' });
+    // "Show in folder" appears once the download has been checked.
+    await viewer.waitForSelector('#show-file:not([hidden])', { timeout: 5000 });
+    await viewer.close();
+  });
+
+  await step('a blob: download built in the page opens the viewer', async () => {
+    const viewer = await newTabAfter(() => sitePage.click('#blob'));
+    await expectRoute(viewer, { fileName: 'blob-route.*\\.gpx' });
+    await viewer.close();
+  });
+
+  await step('with the service worker stopped, the same blob: URL still opens the viewer', async () => {
+    // What was noticed in the page has to outlive the worker that noted it.
+    const page = await openViewer();
+    await stopWorker(page);
+    await page.close();
+    const viewer = await newTabAfter(() => sitePage.click('#blob-again'));
+    await expectRoute(viewer, { fileName: 'blob-route.*\\.gpx' });
+    await viewer.close();
+  });
+
+  await step('a Shift_JIS file keeps its Japanese name, from a link and from a blob', async () => {
+    let viewer = await newTabAfter(() => sitePage.click('#sjis'));
+    await expectRoute(viewer, { fileName: 'sjis.*\\.gpx', name: JAPANESE_NAME });
+    await viewer.close();
+    viewer = await newTabAfter(() => sitePage.click('#blob-sjis'));
+    await expectRoute(viewer, { fileName: 'blob-sjis.*\\.gpx', name: JAPANESE_NAME });
+    await viewer.close();
+  });
+
+  await step('a data: URL download, which Chrome reports cut short, asks for the file instead of showing part of it', async () => {
+    const viewer = await newTabAfter(() => sitePage.click('#data'));
+    await viewer.waitForURL(/missing=data-route/, { timeout: 10000 });
+    const message = viewer.locator('#empty-message');
+    await message.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await message.textContent(), /data-route.*could not be read automatically/);
+    await viewer.close();
+  });
+
+  await step('a file that cannot be read back asks for it to be dropped in', async () => {
+    const viewer = await newTabAfter(() => sitePage.click('#once'));
+    await viewer.waitForURL(/missing=once/, { timeout: 10000 });
+    const message = viewer.locator('#empty-message');
+    await message.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await message.textContent(), /once.*could not be read automatically/);
+    await viewer.waitForSelector('#empty-show:not([hidden])', { timeout: 5000 });
+    await viewer.close();
+  });
+
+  await step('a download that is not GPX is ignored', async () => {
+    await noNewTabAfter(() => sitePage.click('#other'));
+  });
+
+  await step('the viewer draws the map, markers and profile inside the extension', async () => {
+    const viewer = await newTabAfter(() => sitePage.click('#direct'));
+    await expectRoute(viewer, { fileName: 'route.*\\.gpx' });
+    assert.ok(await viewer.locator('#profile-panel').isVisible());
+    await viewer.waitForSelector('body[data-map="ready"]', { timeout: 15000 });
+    await until(async () => (await viewer.locator('.maplibregl-marker').count()) >= 3, 'the map never added its markers');
+    await sleep(1000);
+    await viewer.screenshot({ path: join(artifacts, 'chrome-viewer-map.png') });
+    await viewer.close();
+  });
+
+  await step('a file opened in the viewer is saved by the service worker, even from a cold start', async () => {
+    const page = await openViewer();
+    await page.waitForSelector('#recent-list a', { timeout: 10000 });
+    // direct, blob, blob again, Shift_JIS twice, direct again
+    assert.equal(await page.locator('#recent-list a').count(), 6);
+    await stopWorker(page);
+    await page.setInputFiles('#file-input', join(root, 'test', 'fixtures', 'route-no-elevation.gpx'));
+    await page.waitForSelector('body[data-route="ready"]', { timeout: 10000 });
+    assert.equal(await page.locator('#route-name').textContent(), 'Flat route without elevation');
+    await page.waitForURL(/\?id=/, { timeout: 5000 });
+    await page.reload();
+    await page.waitForSelector('body[data-route="ready"]', { timeout: 10000 });
+    assert.equal(await page.locator('#route-name').textContent(), 'Flat route without elevation');
+    await page.close();
+  });
+
+  await step('clicking the map offers Street View at that spot', async () => {
+    const page = await openViewer();
+    await openFixture(page);
+    await sleep(500);
+    await page.mouse.click(640, 400);
+    const link = page.locator('.spot-popup a.street-view');
+    await link.waitFor({ timeout: 5000 });
+    const url = new URL(await link.getAttribute('href'));
+    assert.equal(`${url.origin}${url.pathname}`, 'https://www.google.com/maps/@');
+    assert.equal(url.searchParams.get('map_action'), 'pano');
+    await page.close();
+  });
+
+  await step('the traffic layer reads tiles from a host that sends no CORS headers', async () => {
+    const page = await openViewer();
+    await page.evaluate((url) => localStorage.setItem('traffic-url', url), `${site}traffic.pmtiles`);
+    await page.reload();
+    try {
+      await openFixture(page);
+      await sleep(500);
+      assert.equal(requests.traffic, 0, 'the tile host was contacted before the layer was switched on');
+      await page.click('#traffic-toggle');
+      await until(async () => Number(await data(page, 'trafficRoads')) > 0, 'no roads from the traffic tiles reached the map');
+      assert.match(await page.locator('.maplibregl-ctrl-attrib').innerText(), /国土交通省/);
+      await sleep(500);
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-traffic.png') });
+    } finally {
+      await page.evaluate(() => {
+        localStorage.removeItem('traffic-url');
+        localStorage.removeItem('traffic');
+      });
+    }
+    await page.close();
+  });
+
+  await step('the rain layer loads its times and pictures, and steps to the forecast', async () => {
+    const page = await openViewer();
+    await page.evaluate((url) => localStorage.setItem('rain-url', url), `${site}jma`);
+    await page.reload();
+    try {
+      await openFixture(page);
+      await sleep(500);
+      assert.deepEqual(requests.rain, { lists: 0, tiles: 0, odd: 0, slow: 0 }, 'the rain site was contacted before the layer was switched on');
+      await page.click('#rain-toggle');
+      await page.waitForSelector('body[data-rain="on"]', { timeout: 10000 });
+      assert.equal(await data(page, 'rainFrame'), jmaTime(rainNow));
+      await until(async () => Number(await data(page, 'rainTiles')) > 0, 'no rain picture reached the map');
+      assert.match(await page.locator('.maplibregl-ctrl-attrib').innerText(), /気象庁/);
+      const before = Number(await data(page, 'rainTiles'));
+      await page.locator('#rain-slider').fill('24');
+      await until(async () => (await data(page, 'rainFrame')) === jmaTime(rainNow + 60 * 60000), 'the slider did not reach the forecast', 5000);
+      assert.match(await page.locator('#rain-label').textContent(), /60 min later, forecast$/);
+      await until(async () => Number(await data(page, 'rainTiles')) > before, 'the forecast picture never loaded');
+      // Zoomed out to a level the site has no pictures for, they are cut from the level above.
+      for (let i = 0; i < 6 && Number(await data(page, 'rainTileZoom')) % 2 === 0; i++) {
+        await page.click('.maplibregl-ctrl-zoom-out');
+        await sleep(1000);
+      }
+      assert.equal(Number(await data(page, 'rainTileZoom')) % 2, 1, 'zooming out never reached an odd zoom level');
+      assert.equal(requests.rain.odd, 0, 'a zoom level the site has no pictures for was asked for');
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-rain.png') });
+    } finally {
+      await page.evaluate(() => {
+        localStorage.removeItem('rain-url');
+        localStorage.removeItem('rain');
+      });
+    }
+    await page.close();
+  });
+
+  await step('OpenStreetMap tile requests from the viewer name the app, and no others do', async () => {
+    // The rule is kept by the browser, so it applies with the worker asleep.
+    const page = await openViewer();
+    await stopWorker(page);
+    requests.osmAgents.length = 0;
+    const tile = 'http://tile.openstreetmap.org/0/0/0.png';
+    assert.equal(await page.evaluate((url) => fetch(url).then((r) => r.text()), tile), 'tile');
+    await page.evaluate((url) => new Promise((resolve) => {
+      const image = new Image();
+      image.onload = image.onerror = resolve;
+      image.src = `${url}?image`;
+    }), tile);
+    assert.equal(requests.osmAgents.length, 2, 'the stand-in tile host was not reached');
+    for (const agent of requests.osmAgents) {
+      assert.match(agent, /^RoutePlannerTools\/[\d.]+ \(\+https:\/\/github\.com\/andrewdarmawan\/route-planner\)$/);
+    }
+    requests.osmAgents.length = 0;
+    await sitePage.evaluate((url) => fetch(url).then((r) => r.text()), tile);
+    assert.equal(requests.osmAgents.length, 1);
+    assert.match(requests.osmAgents[0], /Chrome\//);
+    await page.close();
+  });
+
+  await step('"Open in Strava" hands the route to the route builder tab, which uploads it', async () => {
+    // A stand-in for Strava's route builder at Strava's address, so the
+    // extension's own scripts run on it as they would on the real page.
+    const standIn = stravaPage.toString('utf8').replace(".get('variant')", ".get('variant') ?? 'input'");
+    assert.notEqual(standIn, stravaPage.toString('utf8'));
+    await context.route('https://www.strava.com/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html', body: standIn }),
+    );
+    const page = await openViewer();
+    await page.setInputFiles('#file-input', fixture);
+    await page.waitForSelector('body[data-route="ready"]', { timeout: 10000 });
+    await page.waitForURL(/\?id=/, { timeout: 5000 });
+    await stopWorker(page);
+    const strava = await newTabAfter(() => page.click('#open-in-strava'));
+    await strava.waitForURL('https://www.strava.com/maps/create', { timeout: 10000 });
+    const received = await until(async () => JSON.parse((await data(strava, 'received')) ?? 'null'), 'the route never reached the upload', 20000);
+    assert.equal(received.name, 'loop.gpx');
+    assert.equal(received.text, gpx.toString('utf8'));
+    assert.equal(await data(strava, 'wrongButton'), undefined);
+    // Loaded once: a reload does not load it again.
+    await sleep(500);
+    await strava.reload();
+    await sleep(3000);
+    assert.equal(await data(strava, 'received'), undefined, 'the route was loaded a second time');
+    await strava.close();
+    await page.close();
+    await context.unroute('https://www.strava.com/**');
+  });
+
+  await step('turning automatic opening off stops new tabs', async () => {
+    const page = await openViewer();
+    const box = page.locator('#auto-open');
+    await box.waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await box.isChecked(), true);
+    await box.click();
+    await sleep(500);
+    await page.close();
+    await noNewTabAfter(() => sitePage.click('#direct'));
+  });
+} finally {
+  await context.close().catch(() => {});
+  server.close();
+  await rm(downloads, { recursive: true, force: true });
+  // The browser can still be writing its profile for a moment after it closes.
+  await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+}
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed} of ${results.length} passed`);
+process.exit(failed === 0 && results.length > 0 ? 0 : 1);

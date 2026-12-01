@@ -1,0 +1,171 @@
+// The website the end-to-end tests download from, and the stand-ins for the
+// hosts the map layers read: traffic tiles, and the weather agency's rain
+// pictures. Shared by the Firefox test (run.mjs) and the Chrome test
+// (chrome.mjs). Importing it starts the server.
+
+import { readFile } from 'node:fs/promises';
+import http from 'node:http';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const root = join(here, '..', '..');
+export const extensionDir = join(root, 'extension');
+export const fixture = join(root, 'test', 'fixtures', 'loop.gpx');
+
+export const gpx = await readFile(fixture);
+
+// The same route as a Japanese tool would write it: named 秩父ループ and
+// encoded as Shift_JIS, which reads as garbage if taken for UTF-8.
+export const JAPANESE_NAME = '秩父ループ';
+const shiftJisGpx = (() => {
+  const text = gpx.toString('latin1').replace('encoding="UTF-8"', 'encoding="Shift_JIS"');
+  const [before, after] = text.split('Chichibu test loop');
+  const name = Buffer.from([0x92, 0x81, 0x95, 0x83, 0x83, 0x8b, 0x81, 0x5b, 0x83, 0x76]);
+  return Buffer.concat([Buffer.from(before, 'latin1'), name, Buffer.from(after, 'latin1')]);
+})();
+const page = await readFile(join(here, 'site', 'index.html'));
+// Made-up traffic tiles with the real ones' layer and property names.
+const trafficTiles = await readFile(join(root, 'test', 'fixtures', 'traffic-sample.pmtiles'));
+// A stand-in for the weather agency's rain pictures: a time list every five
+// minutes and a tile that is one disc, a different colour for each time.
+// Like the real site, it has pictures at even zoom levels only, and answers
+// for any other tile with "200 OK" and a blank picture. The forecast for 30
+// minutes ahead is slow to arrive, to test a picture that lands late.
+const png = (size, colour) => {
+  const [r, g, b] = colour ?? [0, 0, 0];
+  const rows = Buffer.alloc(size * (size * 4 + 1));
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const inside = colour !== null && Math.hypot(x - size / 2, y - size / 2) < size * 0.42;
+      rows.set(inside ? [r, g, b, 255] : [0, 0, 0, 0], y * (size * 4 + 1) + 1 + x * 4);
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+};
+const RAIN_COLOURS = [[160, 210, 255], [33, 140, 255], [0, 65, 255], [250, 245, 0], [255, 153, 0], [255, 40, 0]];
+const rainTiles = RAIN_COLOURS.map((colour) => png(256, colour));
+const blankRainTile = png(256, null);
+const SLOW_RAIN_MINUTES = 30;
+const SLOW_RAIN_MS = 1500;
+export const jmaTime = (ms) => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 14);
+const FIVE_MINUTES = 5 * 60000;
+export const rainNow = Math.floor(Date.now() / FIVE_MINUTES) * FIVE_MINUTES;
+const rainPast = Array.from({ length: 37 }, (_, i) => {
+  const time = jmaTime(rainNow - i * FIVE_MINUTES);
+  return { basetime: time, validtime: time, elements: ['hrpns', 'hrpns_nd'] };
+});
+const rainForecast = Array.from({ length: 12 }, (_, i) => ({
+  basetime: jmaTime(rainNow),
+  validtime: jmaTime(rainNow + (12 - i) * FIVE_MINUTES),
+  elements: ['hrpns', 'hrpns_nd'],
+}));
+/** How often the stand-in data hosts were asked, for the tests to read. */
+export const requests = { traffic: 0, rain: { lists: 0, tiles: 0, odd: 0, slow: 0 }, osmAgents: [] };
+
+export const stravaPage = await readFile(join(here, 'site', 'strava.html'));
+export const pageImport = await readFile(join(extensionDir, 'content', 'strava', 'page-import.js'), 'utf8');
+
+// ------------------------------------------------------------ test website
+
+let onceServed = false;
+export const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const attachment = (name) => ({
+    'content-type': 'application/gpx+xml',
+    'content-disposition': `attachment; filename="${name}"`,
+  });
+  if (/^tile\.openstreetmap\.org(:|$)/.test(req.headers.host ?? '')) {
+    // The Chrome test points this host name here, to see the User-Agent
+    // that OpenStreetMap would see.
+    requests.osmAgents.push(req.headers['user-agent'] ?? '');
+    res.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' }).end('tile');
+  } else if (url.pathname === '/') {
+    res.writeHead(200, { 'content-type': 'text/html' }).end(page);
+  } else if (url.pathname === '/strava.html') {
+    res.writeHead(200, { 'content-type': 'text/html' }).end(stravaPage);
+  } else if (url.pathname === '/route.gpx') {
+    res.writeHead(200, url.searchParams.has('raw') ? { 'content-type': 'text/plain' } : attachment('route.gpx'));
+    res.end(gpx);
+  } else if (url.pathname === '/sjis.gpx') {
+    res.writeHead(200, url.searchParams.has('raw') ? { 'content-type': 'application/octet-stream' } : attachment('sjis.gpx'));
+    res.end(shiftJisGpx);
+  } else if (url.pathname === '/once.gpx') {
+    if (onceServed) {
+      res.writeHead(410, { 'content-type': 'text/plain' }).end('gone');
+    } else {
+      onceServed = true;
+      res.writeHead(200, attachment('once.gpx')).end(gpx);
+    }
+  } else if (url.pathname === '/traffic.pmtiles') {
+    // Answers byte ranges, as a PMTiles host must, and sends no CORS headers:
+    // the viewer has to reach it through the extension's own permissions.
+    requests.traffic++;
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+    if (range) {
+      const start = Number(range[1]);
+      const end = Math.min(range[2] ? Number(range[2]) : Infinity, trafficTiles.length - 1);
+      res.writeHead(206, {
+        'content-type': 'application/octet-stream',
+        'content-range': `bytes ${start}-${end}/${trafficTiles.length}`,
+        'accept-ranges': 'bytes',
+      });
+      res.end(trafficTiles.subarray(start, end + 1));
+    } else {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'accept-ranges': 'bytes' }).end(trafficTiles);
+    }
+  } else if (url.pathname === '/jma/targetTimes_N1.json' || url.pathname === '/jma/targetTimes_N2.json') {
+    // No CORS headers here either.
+    requests.rain.lists++;
+    const list = url.pathname.endsWith('N1.json') ? rainPast : rainForecast;
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(list));
+  } else if (url.pathname.startsWith('/jma/')) {
+    const tile = /^\/jma\/(\d{14})\/none\/(\d{14})\/surf\/hrpns\/(\d+)\/\d+\/\d+\.png$/.exec(url.pathname);
+    requests.rain.tiles++;
+    if (!tile) {
+      res.writeHead(400).end('not a rain tile');
+    } else if (Number(tile[3]) % 2 === 1) {
+      requests.rain.odd++;
+      res.writeHead(200, { 'content-type': 'image/png' }).end(blankRainTile);
+    } else {
+      const minute = Number(tile[2].slice(10, 12));
+      const send = () => res.writeHead(200, { 'content-type': 'image/png' }).end(rainTiles[(minute / 5) % rainTiles.length]);
+      if (tile[2] === jmaTime(rainNow + SLOW_RAIN_MINUTES * 60000)) {
+        setTimeout(() => {
+          requests.rain.slow++;
+          send();
+        }, SLOW_RAIN_MS);
+      } else {
+        send();
+      }
+    }
+  } else if (url.pathname === '/notes.txt') {
+    res.writeHead(200, {
+      'content-type': 'text/plain',
+      'content-disposition': 'attachment; filename="notes.txt"',
+    });
+    res.end('not a route');
+  } else {
+    res.writeHead(404).end('not found');
+  }
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+export const site = `http://127.0.0.1:${server.address().port}/`;

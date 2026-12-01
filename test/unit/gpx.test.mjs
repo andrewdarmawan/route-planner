@@ -10,6 +10,7 @@ import {
   gradientAt,
   haversine,
   indexAtDistance,
+  endsLikeGpx,
   looksLikeGpx,
   markerIntervalKm,
   parseGpx,
@@ -22,6 +23,24 @@ test('haversine matches a known distance', () => {
   // One degree of latitude is about 111.2 km.
   const d = haversine({ lat: 35, lon: 139 }, { lat: 36, lon: 139 });
   assert.ok(Math.abs(d - 111195) < 100, `got ${d}`);
+});
+
+test('a file that breaks off is refused, however the browser reports it', async () => {
+  const text = await fixture('loop.gpx');
+  const cut = text.slice(0, Math.floor(text.length / 3));
+  assert.equal(endsLikeGpx(text), true);
+  assert.equal(endsLikeGpx(`${text}\n\n`), true);
+  assert.equal(endsLikeGpx(cut), false);
+
+  // Chrome keeps what it read before the break and adds a <parsererror> to it.
+  class ChromeLikeParser {
+    parseFromString() {
+      const doc = new DOMParser().parseFromString(text, 'application/xml');
+      doc.documentElement.appendChild(doc.createElement('parsererror'));
+      return doc;
+    }
+  }
+  assert.throws(() => parseGpx(cut, ChromeLikeParser), /could not be read/);
 });
 
 test('looksLikeGpx accepts GPX and rejects other text', () => {

@@ -1,6 +1,6 @@
 # Route planner tools
 
-Personal cycling route tools for Firefox. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
+Personal cycling route tools for Firefox and Chrome. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
 It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, and open Google Street View at any spot on the map. Planned next: sakura and autumn colour layers, and the same layers inside Strava's route builder.
 
@@ -12,6 +12,17 @@ It can also colour main roads by how much traffic they carry, show the rain rada
 4. Download any `.gpx` file. A viewer tab opens when the download finishes.
 
 A temporary add-on is removed when Firefox restarts. See [Keeping it installed](#keeping-it-installed) for a permanent install.
+
+### In Chrome
+
+Chrome needs its own manifest, which a build step writes:
+
+1. Run `npm install`, then `npm run build:chrome`. This writes the folder `dist/chrome`.
+2. In Chrome, open `chrome://extensions` and switch on **Developer mode** (top right).
+3. Click **Load unpacked** and choose `dist/chrome`.
+4. Download any `.gpx` file.
+
+It stays installed when Chrome restarts. After pulling a newer version, run the build again and click the reload arrow on the extension's card. Edge, Brave and other Chromium browsers load the same folder the same way. See [Chrome](#chrome) for what differs.
 
 ## What the viewer does
 
@@ -29,18 +40,18 @@ A temporary add-on is removed when Firefox restarts. See [Keeping it installed](
 
 ## How a download reaches the viewer
 
-Firefox does not let an extension read a downloaded file from disk. So the extension gets the contents another way, depending on how the site offered the file.
+Browsers do not let an extension read a downloaded file from disk. So the extension gets the contents another way, depending on how the site offered the file.
 
 | How the site offers the file | How the extension reads it |
 | --- | --- |
 | A normal link (`https://…/route.gpx`) | It fetches the same address again, with your cookies. |
 | Built in the page (`blob:` address), as AI chat apps usually do | A small script on the page notices GPX content at the moment the page prepares the download. |
-| A `data:` address | It decodes the address. |
+| A `data:` address | In Firefox, it decodes the address. Chrome tells extensions only the first 8,192 characters of such an address, so there all but the smallest files open the "drop it in" page instead. |
 | Anything it cannot read back, such as a link that works once | The viewer opens and asks you to drop the file in. **Show the download in its folder** takes you to it. |
 
-Files built in a page are held in case a download follows, in session storage that Firefox clears when it closes. That storage holds about 10 MB in total, so only the three newest are kept and a file over 8 MB is not held at all; such a file opens the "drop it in" page instead. Nothing is held while automatic opening is switched off, and switching it off forgets what was held.
+Files built in a page are held in case a download follows, in session storage that the browser clears when it closes. That storage holds about 10 MB in total, so only the three newest are kept and a file over 8 MB is not held at all; such a file opens the "drop it in" page instead. Nothing is held while automatic opening is switched off, and switching it off forgets what was held.
 
-**Show in folder** appears only when Firefox's download list still has the file under the same name. Firefox renumbers downloads each time it starts, so after a restart the button may be missing for older routes.
+**Show in folder** appears only when the browser's download list still has the file under the same name. Firefox renumbers downloads each time it starts, so after a restart the button may be missing for older routes there.
 
 ## Traffic layer
 
@@ -87,7 +98,7 @@ Google does not allow Street View images to be drawn on a map that is not Google
 
 **Open in Strava** in the viewer's toolbar opens Strava's route builder (`https://www.strava.com/maps/create`) in a new tab and loads the route into it through Strava's own GPX upload, as if you had clicked the upload button and picked the file. Strava does not keep it until you click **Save** there, so routes you only look at stay out of your Strava account.
 
-- You need to be signed in to Strava in Firefox. If Strava asks you to sign in first, the route waits for that tab for 10 minutes and loads when the route builder opens.
+- You need to be signed in to Strava in the same browser. If Strava asks you to sign in first, the route waits for that tab for 10 minutes and loads when the route builder opens.
 - Each route loads once. Reloading the route builder after it loaded does not load it again. If it could not load (say Strava showed a sign-in instead), reloading the route builder tries again.
 - Strava's page is not ours, so the extension looks for its upload control by what it is called ("Upload", "Import", "GPX"). If Strava redesigns the page and the control cannot be found within 20 seconds, a note on the page says so, and you can upload the file by hand. `extension/content/strava/page-import.js` is the file to update then.
 
@@ -98,7 +109,7 @@ Google does not allow Street View images to be drawn on a map that is not Google
 - Nothing is sent to Google unless you follow a **Street View here** link, which opens Google Maps at that spot.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
 - While the rain layer is switched on, the viewer requests rain pictures and their time list from `www.jma.go.jp`, the Japan Meteorological Agency, which then sees the area too. Nothing is requested from it while the layer is off.
-- Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of Firefox's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
+- Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of the browser's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - **Open in Strava** sends the route to Strava only when you click it. The extension hands the route only to the Strava tab that button opened. Inside that tab it passes the route to Strava's page as a message, so scripts running on Strava's page could see it too.
 - The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives. The extension accepts such a file only from a page of the site that made it.
 
@@ -111,6 +122,18 @@ The map shows the credit for whatever is on screen, in its bottom right corner.
 - GSI's tiles at zoom 8 and below are built from other organisations' data and each needs a longer credit of its own. The viewer does not use them: zoomed out that far, it draws OpenStreetMap instead, with OpenStreetMap's credit.
 - The traffic layer is credited as 「出典：国土交通省 令和3年度 全国道路・街路交通情勢調査」 with a note that the tiles were converted by shiwaku and are shown processed, which is what the Public Data License asks for.
 - The rain layer is credited as 「出典：気象庁ホームページ「雨雲の動き」を加工して表示」. JMA's [terms](https://www.jma.go.jp/jma/kishou/info/coment.html) ask for the source to be named and for a note when the content is processed, and drawing it see-through over another map is treated as that here.
+
+## Chrome
+
+The Chrome version is the same code. `npm run build:chrome` copies `extension/` to `dist/chrome` and writes Chrome's manifest from the Firefox one (`scripts/chrome-manifest.mjs`), so permissions and scripts are still listed in one place. What differs:
+
+- **The background script is a service worker**, which Chrome stops after about half a minute with nothing to do and starts again when a download finishes or the viewer asks for something. Everything it needs to remember is in storage, so nothing is lost when it stops.
+- **The OpenStreetMap `User-Agent` is set by a rule**, not by code that runs on each request. Chrome no longer lets ordinary extensions change requests as they leave, so the extension registers one `declarativeNetRequest` rule for tile requests from its own pages. The permission list has `declarativeNetRequestWithHostAccess` in place of `webRequest` and `webRequestBlocking`.
+- **`data:` downloads usually cannot be read back**, as the table under [How a download reaches the viewer](#how-a-download-reaches-the-viewer) says. The viewer asks for the file instead of showing the part Chrome hands over. Downloads from links and from pages that build the file (the common cases) work as in Firefox.
+- **Icons are PNG files**, drawn from `extension/icons/icon.svg` by `npm run icons`.
+- **Google Chrome will show "Developer mode extensions" as a reminder** now and then. That is expected for an extension that is not from the Chrome Web Store.
+
+This has been tested in Chromium by the automated test, not yet by hand in Google Chrome.
 
 ## Keeping it installed
 
@@ -133,11 +156,15 @@ Release Firefox only keeps signed extensions. Either route works:
 npm install        # also needed before the commands below
 npm test           # unit tests: GPX parsing and totals, saved routes, the background script, the map extras
 npm run test:e2e   # loads the extension into Firefox and downloads test files
+npm run test:e2e:chrome   # builds the Chrome version, loads it into Chromium and does the same
 npm run lint       # checks the extension with Mozilla's web-ext
 npm run start      # runs Firefox with the extension loaded and live reload
+npm run build:chrome      # writes dist/chrome for Chrome's "Load unpacked", and a zip of it
 ```
 
 The end-to-end test needs Firefox and geckodriver. Set `FIREFOX_BIN` and `GECKODRIVER` to choose them. It runs headless by default; set `HEADED=1` to watch it, which is also needed where headless Firefox has no WebGL for the map.
+
+The Chrome test needs a Chromium that still accepts `--load-extension`, which Google Chrome itself no longer does. `npx playwright install chromium` downloads one; set `CHROME_BIN` to use another. Besides the downloads, it stops the service worker between steps to check that nothing depends on it staying awake, and points OpenStreetMap's tile host name at the test website to read the `User-Agent` that host would be sent.
 
 MapLibre GL JS and PMTiles are copied into `extension/vendor/` so the extension loads without a build step. After changing a version in `package.json`, run `npm run vendor`.
 
@@ -156,7 +183,9 @@ extension/
   lib/strava.js          "Open in Strava": hands a saved route to the route builder tab (background only)
   lib/store.js           reading saved routes and settings, from any page
   lib/routes.js          changing the saved routes (background script only)
-  lib/captures.js        GPX files noticed in pages, held until Firefox closes (background only)
+  lib/captures.js        GPX files noticed in pages, held until the browser closes (background only)
+  lib/messages.js        answering messages in a way both browsers accept (background only)
+  lib/osm-identity.js    names the app to OpenStreetMap's tile servers (background only)
   viewer/                the viewer page: map, totals, profile, GPX parsing
   viewer/traffic.js      the traffic layer: its data, bands, colours and map layers
   viewer/overlays.js     the traffic switch and legend, and the popup for a clicked spot
@@ -166,9 +195,10 @@ extension/
   viewer/streetview.js   the Street View link
   vendor/maplibre/       MapLibre GL JS (BSD-3-Clause)
   vendor/pmtiles/        PMTiles (BSD-3-Clause), with the part of fflate it uses (MIT)
+scripts/                 copying the vendored libraries, the Chrome build and its manifest, drawing the PNG icons
 test/
   unit/                  Node tests, with a stand-in for the browser's extension API
-  e2e/                   Firefox test and its test website
+  e2e/                   Firefox test (run.mjs), Chrome test (chrome.mjs) and their test website (site.mjs)
   fixtures/              sample GPX files
 ```
 
@@ -180,4 +210,4 @@ test/
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.
-- Firefox only. The viewer page itself also runs in other browsers, but the download catching relies on Firefox features.
+- In Chrome, a file downloaded from a `data:` address is not opened automatically (see [Chrome](#chrome)).

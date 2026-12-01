@@ -112,6 +112,23 @@ test('a blob download with no capture asks for the file instead', async () => {
   assert.deepEqual(routeKeys(), []);
 });
 
+test('a data: URL download opens the viewer, but not when the browser cut the URL short', async () => {
+  const dataUrl = `data:application/gpx+xml;base64,${Buffer.from(gpx).toString('base64')}`;
+  fake.downloads.set(6, { id: 6, url: dataUrl, filename: '/tmp/whole.gpx', mime: 'application/gpx+xml', exists: true });
+  fake.finishDownload(6);
+  await waitFor(() => fake.tabs.length === 1);
+  assert.match(fake.tabs[0].url, /viewer\/index\.html\?id=/);
+  assert.equal(routeKeys().length, 1);
+
+  // Chrome hands over the first 8,192 characters only.
+  fake.downloads.set(7, { id: 7, url: dataUrl.slice(0, 8192), filename: '/tmp/cut.gpx', mime: 'application/gpx+xml', exists: true });
+  fake.finishDownload(7);
+  await waitFor(() => fake.tabs.length === 2);
+  const params = new URL(fake.tabs[1].url).searchParams;
+  assert.equal(params.get('missing'), 'cut.gpx');
+  assert.equal(routeKeys().length, 1, 'part of a route was saved as if it were whole');
+});
+
 test('downloads that are not GPX, or are private, are left alone', async () => {
   fake.downloads.set(1, { id: 1, url: BLOB, filename: '/tmp/notes.txt', mime: 'text/plain', exists: true });
   fake.downloads.set(2, { id: 2, url: BLOB, filename: '/tmp/ride.gpx', mime: '', exists: true, incognito: true });
