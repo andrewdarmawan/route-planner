@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { chromium } from 'playwright';
 
-import { fixture, gpx, JAPANESE_NAME, jmaTime, rainNow, requests, root, server, site, stravaPage } from './site.mjs';
+import { fixture, gpx, JAPANESE_NAME, jmaTime, rainNow, requests, root, server, site, stravaMapPage, stravaPage } from './site.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const artifacts = join(here, '.tmp');
@@ -504,6 +504,121 @@ try {
     await context.unroute('https://www.strava.com/**');
     await context.unroute('https://www.google.com/**');
     await context.unroute('https://shop.example/**');
+  });
+
+  await step('the layers on a Strava map page: shops, traffic and rain, read through the extension', async () => {
+    // Strava's map page stands in at its own address, with the add-on map
+    // its real page offers. The layers' data comes from the test website,
+    // which sends no CORS headers, through the background script.
+    const vendor = join(root, 'extension', 'vendor', 'maplibre');
+    await context.route('https://www.strava.com/**', (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname.startsWith('/__route-planner-test/')) {
+        return route.fulfill({ path: join(vendor, pathname.split('/').pop()), contentType: 'text/javascript' });
+      }
+      return route.fulfill({ status: 200, contentType: 'text/html', body: stravaMapPage });
+    });
+    const worker = extensionWorker() ?? (await context.waitForEvent('serviceworker'));
+    await worker.evaluate(
+      (urls) => chrome.storage.local.set({ stravaLayerUrls: urls, stravaLayers: { open: false } }),
+      { traffic: `${site}traffic.pmtiles`, rain: `${site}jma`, shops: `${site}shops-japan.json` },
+    );
+    const before = { shops: requests.shops, traffic: requests.traffic, rainTiles: requests.rain.tiles };
+    const strava = await context.newPage();
+    lastPage = strava;
+    const onMap = () =>
+      strava.evaluate(() => {
+        const map = window.strava?.maps?.getMap();
+        if (!map) return null;
+        const count = (id) => (map.getLayer(id) ? map.queryRenderedFeatures({ layers: [id] }).length : -1);
+        return {
+          layers: map.getStyle().layers.map((l) => l.id),
+          zoom: map.getZoom(),
+          center: map.getCenter(),
+          shops: count('route-planner-shops'),
+          roads: count('route-planner-traffic-roads'),
+          rainTiles: map.getSource('route-planner-rain')?.tiles?.[0] ?? null,
+        };
+      });
+    try {
+      await strava.goto('https://www.strava.com/maps/create?sport=Ride#12/35.9917/139.0855');
+      const panel = strava.locator('[data-route-planner="layers"]');
+      const opener = panel.locator('button', { hasText: 'Layers' });
+      await opener.waitFor({ timeout: 15000 });
+      // Over the map's top right corner.
+      const box = await opener.boundingBox();
+      assert.ok(box.x + box.width <= 1200 && box.x + box.width > 1150 && box.y >= 60 && box.y < 120, `the button is at ${box.x}, ${box.y}`);
+      // The add-on map moved to where Strava's map is looking.
+      await until(async () => Math.abs((await onMap())?.zoom - 12) < 0.01, 'the add-on map did not follow the page address');
+      await sleep(500);
+      assert.deepEqual({ shops: requests.shops, traffic: requests.traffic }, { shops: before.shops, traffic: before.traffic }, 'data was fetched before a layer was switched on');
+
+      await opener.click();
+      await panel.getByLabel('Shops').check();
+      await until(async () => (await onMap())?.shops > 0, 'no shops reached the map');
+      assert.equal(requests.shops, before.shops + 1);
+
+      await panel.getByLabel('Road traffic').check();
+      await until(async () => (await onMap())?.roads > 0, 'no roads from the traffic tiles reached the map');
+      assert.ok(requests.traffic > before.traffic);
+
+      await panel.getByLabel('Rain radar').check();
+      await until(async () => requests.rain.tiles > before.rainTiles && (await onMap())?.rainTiles, 'no rain pictures were asked for');
+      const state = await onMap();
+      // Rain at the bottom, then the roads, the shops on top.
+      const ours = state.layers.filter((id) => id.startsWith('route-planner-'));
+      assert.equal(ours[0], 'route-planner-rain');
+      assert.equal(ours.at(-1), 'route-planner-shops');
+      assert.match(state.rainTiles, new RegExp(`^routeplanner://rain/\\d{14}/${jmaTime(rainNow)}/`));
+      const slider = panel.locator('input[type=range]');
+      await slider.fill(await slider.getAttribute('max'));
+      await until(async () => !(await onMap()).rainTiles.includes(`/${jmaTime(rainNow)}/{z}/`), 'the slider did not change the rain picture');
+      assert.match(await panel.locator('.rain-label').textContent(), /forecast/i);
+      assert.match((await panel.locator('.credit').allTextContents()).join(' '), /気象庁.*OpenStreetMap|国土交通省.*気象庁/s);
+
+      // The mouse over the 7-Eleven at the route's start names it.
+      const spot = await strava.evaluate(() => {
+        const map = window.strava.maps.getMap();
+        const p = map.project([139.0855, 35.9917]);
+        const r = map.getContainer().getBoundingClientRect();
+        return { x: r.left + p.x, y: r.top + p.y };
+      });
+      await strava.mouse.move(spot.x - 30, spot.y - 30);
+      await strava.mouse.move(spot.x, spot.y, { steps: 3 });
+      const tip = panel.locator('.tip');
+      await tip.waitFor({ state: 'visible', timeout: 5000 });
+      assert.match(await tip.textContent(), /セブン-イレブン 秩父テスト店/);
+      await strava.screenshot({ path: join(artifacts, 'chrome-strava-layers.png') });
+
+      // The choices are kept: after a reload the same layers come back.
+      await strava.reload();
+      await until(async () => {
+        const s = await onMap();
+        return s && s.shops > 0 && s.roads > 0 && s.rainTiles;
+      }, 'the layers did not come back after a reload');
+
+      // Switched off, they leave the map.
+      await panel.getByLabel('Shops').uncheck();
+      await panel.getByLabel('Road traffic').uncheck();
+      await panel.getByLabel('Rain radar').uncheck();
+      await until(async () => !(await onMap()).layers.some((id) => id.startsWith('route-planner-')), 'the layers stayed on the map');
+
+      // The page cannot use the extension to fetch other files.
+      const answer = await strava.evaluate(
+        () =>
+          new Promise((resolve) => {
+            addEventListener('message', (event) => {
+              if (event.data?.['route-planner-layers'] === 'to-page' && event.data.op === 'tile' && event.data.id === 999) resolve(event.data);
+            });
+            postMessage({ 'route-planner-layers': 'to-extension', op: 'tile', id: 999, url: 'https://example.com/secret' }, location.origin);
+          }),
+      );
+      assert.match(answer.error, /Not a layer tile address/);
+    } finally {
+      await worker.evaluate(() => chrome.storage.local.remove(['stravaLayerUrls', 'stravaLayers'])).catch(() => {});
+      await strava.close();
+      await context.unroute('https://www.strava.com/**');
+    }
   });
 
   await step('turning automatic opening off stops new tabs', async () => {

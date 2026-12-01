@@ -23,6 +23,7 @@ import { describeRoute, saveRoute, sweepRoutes } from './lib/routes.js';
 import { baseName, ext, getAutoOpen, MAX_GPX_BYTES } from './lib/store.js';
 import { listenForGoogleMaps } from './lib/google-maps-tab.js';
 import { listenForStravaHandoffs } from './lib/strava.js';
+import { fetchLayerData } from './lib/strava-layers.js';
 import { decodeGpxBytes, endsLikeGpx, looksLikeGpx } from './viewer/gpx.js';
 
 const VIEWER = 'viewer/index.html';
@@ -33,6 +34,8 @@ function isGpxDownload(item) {
 }
 
 // ----------------------------------------------------------------- messages
+
+const STRAVA_PAGES = /^https:\/\/www\.strava\.com\//;
 
 const fromOwnPage = (sender) => sender.id === ext.runtime.id && String(sender.url ?? '').startsWith(OWN_PAGES);
 
@@ -80,6 +83,10 @@ answerMessages((message, sender) => {
       }
       return saveRoute({ text, fileName: typeof fileName === 'string' ? fileName : null, source: 'file' });
     }
+    case 'layer-fetch':
+      // Map layers on Strava's map pages (see content/strava/layers.mjs).
+      if (sender.id !== ext.runtime.id || !STRAVA_PAGES.test(String(sender.url ?? ''))) return undefined;
+      return fetchLayerData(message, (key) => ext.storage.local.get(key));
     case 'describe-route':
       if (!fromOwnPage(sender) || typeof message.id !== 'string') return undefined;
       return describeRoute(message.id, { title: message.title, distance: message.distance });
