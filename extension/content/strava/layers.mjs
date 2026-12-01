@@ -56,7 +56,7 @@ import {
   TRAFFIC_NO_COUNT,
   TRAFFIC_SOURCE_ID,
   describeRoad,
-  trafficLayers,
+  trafficBesideLayers,
 } from '../../viewer/traffic.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -218,6 +218,8 @@ export async function startLayers({ pmtiles }) {
     .rain-time button { padding: 2px 6px; font-size: 12px; box-shadow: none; }
     .rain-label { font-size: 12px; font-variant-numeric: tabular-nums; }
     .rain-label.forecast { color: #0041ff; }
+    .strength { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: #5f666d; }
+    .strength input { flex: 1; min-width: 0; accent-color: #7a29a8; }
     .credit { color: #5f666d; font-size: 11px; margin: 6px 0 0; }
     .credit a { color: inherit; }
     .tip { position: fixed; z-index: 1001; pointer-events: none; max-width: 260px; background: #fff; border-radius: 6px;
@@ -268,6 +270,14 @@ export async function startLayers({ pmtiles }) {
 
   // Traffic legend.
   const traffic = layerSection('traffic', 'Road traffic');
+  // How strongly the traffic lines are drawn over Strava's map.
+  const trafficStrength = element('input');
+  trafficStrength.type = 'range';
+  trafficStrength.min = '20';
+  trafficStrength.max = '100';
+  trafficStrength.step = '5';
+  trafficStrength.value = String(Math.round((Number(choices.trafficStrength) || 0.7) * 100));
+  trafficStrength.setAttribute('aria-label', 'Traffic line strength');
   {
     const list = element('ul', 'lines');
     for (const c of [...TRAFFIC_CLASSES, TRAFFIC_NO_COUNT, TRAFFIC_MOTORWAY]) {
@@ -278,7 +288,10 @@ export async function startLayers({ pmtiles }) {
       row.append(line, element('span', null, c === TRAFFIC_NO_COUNT ? 'No count' : c === TRAFFIC_MOTORWAY ? 'Expressway' : c.label));
       list.append(row);
     }
-    traffic.detail.prepend(element('p', 'note', 'Vehicles a day (2021 census). Bicycles are not allowed on expressways.'), list);
+    traffic.detail.prepend(element('p', 'note', 'Vehicles a day (2021 census), drawn beside each road so the road, your route and the heatmap stay in sight. Bicycles are not allowed on expressways.'), list);
+    const row = element('label', 'strength');
+    row.append('Strength', trafficStrength);
+    list.after(row);
     traffic.detail.append(credit(TRAFFIC_ATTRIBUTION));
   }
 
@@ -438,9 +451,20 @@ export async function startLayers({ pmtiles }) {
       maxzoom: header.maxZoom,
       attribution: TRAFFIC_ATTRIBUTION,
     });
-    onMap.traffic = forStravaMap(trafficLayers(), { [TRAFFIC_SOURCE_ID]: SOURCES.traffic });
+    sendTrafficLayers();
     sendLayers();
   }
+
+  function sendTrafficLayers() {
+    onMap.traffic = forStravaMap(trafficBesideLayers({ opacity: Number(trafficStrength.value) / 100 }), { [TRAFFIC_SOURCE_ID]: SOURCES.traffic });
+  }
+  trafficStrength.addEventListener('input', () => {
+    choices.trafficStrength = Number(trafficStrength.value) / 100;
+    if (!onMap.traffic.length) return;
+    sendTrafficLayers();
+    sendLayers();
+  });
+  trafficStrength.addEventListener('change', saveChoices);
 
   async function trafficTile({ z, x, y }) {
     if (!trafficReader) return new ArrayBuffer(0);
