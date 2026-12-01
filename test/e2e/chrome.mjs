@@ -346,6 +346,69 @@ try {
     await page.close();
   });
 
+  await step('the seasons layer shows each spot as it looks on the chosen day, and a clicked spot gives its dates', async () => {
+    const page = await openViewer();
+    await page.evaluate(
+      ([spots, dates]) => {
+        localStorage.setItem('seasons-spots-url', spots);
+        localStorage.setItem('seasons-dates-url', dates);
+      },
+      [`${site}seasons-spots-japan.json`, `${site}seasons-dates-japan.json`],
+    );
+    await page.reload();
+    try {
+      await openFixture(page);
+      await sleep(500);
+      assert.deepEqual(requests.seasons, { spots: 0, dates: 0 }, 'the seasons data was downloaded before the layer was switched on');
+      await page.click('#seasons-toggle');
+      await page.waitForSelector('body[data-seasons="on"]', { timeout: 10000 });
+      assert.equal(await data(page, 'seasonsCount'), '5');
+      await until(async () => Number(await data(page, 'seasonsDrawn')) === 5, 'the spots never reached the map');
+      assert.deepEqual(requests.seasons, { spots: 1, dates: 1 });
+
+      // 2 April 2027: the tree and the park are in full bloom; the hill, 600 m up, is not yet.
+      await page.fill('#seasons-day', '2027-04-02');
+      await page.waitForSelector('body[data-seasons-day="2027-04-02"]', { timeout: 5000 });
+      assert.equal(await data(page, 'seasonsBest'), '2,0,0');
+      await until(async () => Number(await data(page, 'seasonsDrawn')) === 5, 'the spots never came back after the day was changed');
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-seasons.png') });
+      const start = await page.locator('.marker-start').boundingBox();
+      await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+      const popup = page.locator('.spot-popup .season-popup');
+      await popup.waitFor({ timeout: 5000 });
+      assert.match(await popup.innerText(), /試験の一本桜[\s\S]*Full bloom on 2 Apr[\s\S]*Blooms about 2\d Mar[\s\S]*Worked out from 熊谷[\s\S]*3 days early/);
+      assert.equal(await popup.locator('a').getAttribute('href'), 'https://www.openstreetmap.org/node/201');
+
+      // Another day takes the popup, which was about the day before, with it.
+      await page.fill('#seasons-day', '2026-11-22');
+      await page.waitForSelector('body[data-seasons-day="2026-11-22"]', { timeout: 5000 });
+      assert.equal(await page.locator('.spot-popup').count(), 0);
+      assert.equal(await data(page, 'seasonsBest'), '0,0,1');
+      await page.click('#seasons-today');
+      await until(async () => (await page.locator('#seasons-today').isDisabled()), '"Today" did not go back to today');
+
+      // The credits show while the layer does, and go with it.
+      const credit = () => page.locator('.maplibregl-ctrl-attrib').innerText();
+      assert.match(await credit(), /出典：気象庁ホームページ[\s\S]*国土地理院 標高タイル/);
+      // On the OpenStreetMap base map its credit is shown once, not once for the map and once for the layer.
+      await page.selectOption('#basemap', 'osm');
+      await until(async () => /OpenStreetMap contributors/.test(await credit()), 'the OpenStreetMap credit never showed');
+      await sleep(500);
+      assert.equal((await credit()).match(/OpenStreetMap contributors/g).length, 1, await credit());
+      await page.selectOption('#basemap', 'gsi-pale');
+      await page.click('#seasons-toggle');
+      await page.waitForSelector('body[data-seasons="off"]', { timeout: 5000 });
+      await until(async () => !/気象庁/.test(await credit()), 'the credit stayed after the layer was switched off');
+    } finally {
+      await page.evaluate(() => {
+        localStorage.removeItem('seasons-spots-url');
+        localStorage.removeItem('seasons-dates-url');
+        localStorage.removeItem('seasons');
+      });
+    }
+    await page.close();
+  });
+
   await step('OpenStreetMap tile requests from the viewer name the app, and no others do', async () => {
     // The rule is kept by the browser, so it applies with the worker asleep.
     const page = await openViewer();
@@ -506,7 +569,7 @@ try {
     await context.unroute('https://shop.example/**');
   });
 
-  await step('the layers on a Strava map page: shops, traffic and rain, read through the extension', async () => {
+  await step('the layers on a Strava map page: shops, traffic, seasons and rain, read through the extension', async () => {
     // Strava's map page stands in at its own address, with the add-on map
     // its real page offers. The layers' data comes from the test website,
     // which sends no CORS headers, through the background script.
@@ -521,7 +584,13 @@ try {
     const worker = extensionWorker() ?? (await context.waitForEvent('serviceworker'));
     await worker.evaluate(
       (urls) => chrome.storage.local.set({ stravaLayerUrls: urls, stravaLayers: { open: false } }),
-      { traffic: `${site}traffic.pmtiles`, rain: `${site}jma`, shops: `${site}shops-japan.json` },
+      {
+        traffic: `${site}traffic.pmtiles`,
+        rain: `${site}jma`,
+        shops: `${site}shops-japan.json`,
+        seasonsSpots: `${site}seasons-spots-japan.json`,
+        seasonsDates: `${site}seasons-dates-japan.json`,
+      },
     );
     const before = { shops: requests.shops, traffic: requests.traffic, rainTiles: requests.rain.tiles };
     const strava = await context.newPage();
@@ -537,6 +606,7 @@ try {
           center: map.getCenter(),
           shops: count('route-planner-shops'),
           roads: count('route-planner-traffic-roads'),
+          seasons: count('route-planner-seasons'),
           rainTiles: map.getSource('route-planner-rain')?.tiles?.[0] ?? null,
         };
       });
@@ -562,6 +632,13 @@ try {
       await until(async () => (await onMap())?.roads > 0, 'no roads from the traffic tiles reached the map');
       assert.ok(requests.traffic > before.traffic);
 
+      // Blossom and autumn leaves, on a day in cherry blossom season: the
+      // named tree at the route's start is in full bloom then.
+      await panel.getByLabel('Blossom and autumn leaves').check();
+      await until(async () => (await onMap())?.seasons > 0, 'no seasons spots reached the map');
+      await panel.locator('input[type=date]').fill('2027-04-02');
+      await until(async () => /^2 at their best/.test((await panel.locator('li small').first().textContent()) ?? ''), 'the day did not change the spots');
+
       await panel.getByLabel('Rain radar').check();
       await until(async () => requests.rain.tiles > before.rainTiles && (await onMap())?.rainTiles, 'no rain pictures were asked for');
       const state = await onMap();
@@ -569,6 +646,7 @@ try {
       const ours = state.layers.filter((id) => id.startsWith('route-planner-'));
       assert.equal(ours[0], 'route-planner-rain');
       assert.equal(ours.at(-1), 'route-planner-shops');
+      assert.equal(ours.at(-2), 'route-planner-seasons');
       assert.match(state.rainTiles, new RegExp(`^routeplanner://rain/\\d{14}/${jmaTime(rainNow)}/`));
       const slider = panel.locator('input[type=range]');
       await slider.fill(await slider.getAttribute('max'));
@@ -576,6 +654,7 @@ try {
       assert.match(await panel.locator('.rain-label').textContent(), /forecast/i);
       assert.match((await panel.locator('.credit').allTextContents()).join(' '), /気象庁.*OpenStreetMap|国土交通省.*気象庁/s);
 
+      // The 7-Eleven and the cherry tree share the route's start; the shop is on top.
       // The mouse over the 7-Eleven at the route's start names it.
       const spot = await strava.evaluate(() => {
         const map = window.strava.maps.getMap();
@@ -594,13 +673,14 @@ try {
       await strava.reload();
       await until(async () => {
         const s = await onMap();
-        return s && s.shops > 0 && s.roads > 0 && s.rainTiles;
+        return s && s.shops > 0 && s.roads > 0 && s.seasons > 0 && s.rainTiles;
       }, 'the layers did not come back after a reload');
 
       // Switched off, they leave the map.
       await panel.getByLabel('Shops').uncheck();
       await panel.getByLabel('Road traffic').uncheck();
       await panel.getByLabel('Rain radar').uncheck();
+      await panel.getByLabel('Blossom and autumn leaves').uncheck();
       await until(async () => !(await onMap()).layers.some((id) => id.startsWith('route-planner-')), 'the layers stayed on the map');
 
       // The page cannot use the extension to fetch other files.

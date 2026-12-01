@@ -119,6 +119,9 @@
         "viewer/rain.js",
         "viewer/shops.js",
         "viewer/shops-layer.js",
+        "viewer/seasons.js",
+        "viewer/seasons-layer.js",
+        "viewer/credits.js",
         "viewer/dom.js",
         "viewer/traffic.js"
       ],

@@ -1,4 +1,5 @@
-// The viewer's map layers on Strava's map pages: the parts with no page or
+// The viewer's map layers on Strava's map pages (traffic, rain, shops and
+// seasons): the parts with no page or
 // map in them, shared by the background script, the content script and the
 // tests. See content/strava/layers.mjs for how it fits together.
 //
@@ -10,18 +11,25 @@
 // only, sending no cookies and nothing about Strava.
 
 import { RAIN_BASE_URL } from '../viewer/rain.js';
+import { SEASONS_DATES_URL, SEASONS_SPOTS_URL } from '../viewer/seasons.js';
 import { SHOPS_DATA_URL } from '../viewer/shops.js';
 import { TRAFFIC_TILES_URL } from '../viewer/traffic.js';
 
 /** The address scheme the map asks the content script for tiles with. */
 export const LAYER_PROTOCOL = 'routeplanner';
 
-/** Storage key for stand-in data addresses (the tests use it), as {traffic, rain, shops}. */
+/** Storage key for stand-in data addresses (the tests use it), as {traffic, rain, shops, seasonsSpots, seasonsDates}. */
 export const LAYER_URLS_KEY = 'stravaLayerUrls';
 /** Storage key for which layers are on, and whether the panel is open. */
 export const LAYER_CHOICES_KEY = 'stravaLayers';
 
-export const DEFAULT_LAYER_URLS = { traffic: TRAFFIC_TILES_URL, rain: RAIN_BASE_URL, shops: SHOPS_DATA_URL };
+export const DEFAULT_LAYER_URLS = {
+  traffic: TRAFFIC_TILES_URL,
+  rain: RAIN_BASE_URL,
+  shops: SHOPS_DATA_URL,
+  seasonsSpots: SEASONS_SPOTS_URL,
+  seasonsDates: SEASONS_DATES_URL,
+};
 
 /** The data addresses to use: the real ones, or the stand-ins kept in storage. */
 export function layerUrls(stored) {
@@ -36,7 +44,7 @@ export function layerUrls(stored) {
 
 /**
  * Whether the background script may fetch this address for a Strava page:
- * the traffic file and the shops file exactly, and anything under JMA's
+ * the traffic, shops and seasons files exactly, and anything under JMA's
  * nowcast folder.
  */
 export function layerFetchAllowed(url, urls) {
@@ -49,7 +57,7 @@ export function layerFetchAllowed(url, urls) {
   }
   if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) return false;
   const normal = parsed.href;
-  if (normal === new URL(urls.traffic).href || normal === new URL(urls.shops).href) return true;
+  for (const key of ['traffic', 'shops', 'seasonsSpots', 'seasonsDates']) if (normal === new URL(urls[key]).href) return true;
   const rainBase = new URL(`${urls.rain.replace(/\/+$/, '')}/`).href;
   return normal.startsWith(rainBase) && !normal.slice(rainBase.length).split('/').includes('..');
 }

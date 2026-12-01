@@ -16,6 +16,7 @@ import {
   trafficTileTemplate,
 } from '../../extension/lib/strava-layers.js';
 import { RAIN_BASE_URL } from '../../extension/viewer/rain.js';
+import { SEASONS_DATES_URL, SEASONS_SPOTS_URL } from '../../extension/viewer/seasons.js';
 import { SHOPS_DATA_URL } from '../../extension/viewer/shops.js';
 import { TRAFFIC_SOURCE_ID, TRAFFIC_TILES_URL, trafficLayers } from '../../extension/viewer/traffic.js';
 
@@ -54,7 +55,9 @@ test('anything else is refused, so the page cannot ask for other files', () => {
 
 test('the background fetches only the layers’ own files', () => {
   const urls = layerUrls(undefined);
-  assert.deepEqual(urls, { traffic: TRAFFIC_TILES_URL, rain: RAIN_BASE_URL, shops: SHOPS_DATA_URL });
+  assert.deepEqual(urls, { traffic: TRAFFIC_TILES_URL, rain: RAIN_BASE_URL, shops: SHOPS_DATA_URL, seasonsSpots: SEASONS_SPOTS_URL, seasonsDates: SEASONS_DATES_URL });
+  assert.ok(layerFetchAllowed(SEASONS_SPOTS_URL, urls));
+  assert.ok(layerFetchAllowed(SEASONS_DATES_URL, urls));
   assert.ok(layerFetchAllowed(TRAFFIC_TILES_URL, urls));
   assert.ok(layerFetchAllowed(SHOPS_DATA_URL, urls));
   assert.ok(layerFetchAllowed(`${RAIN_BASE_URL}/targetTimes_N1.json`, urls));

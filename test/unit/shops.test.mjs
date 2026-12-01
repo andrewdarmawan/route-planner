@@ -61,7 +61,7 @@ test('every kind of place and every chain has a badge and a filter', () => {
     assert.match(badge.ink, /^#[0-9a-f]{6}$/);
   }
   assert.deepEqual(osmiumFilters(), ['nwr/highway=rest_area,services', 'nwr/shop=convenience']);
-  assert.match(SHOPS_ATTRIBUTION, /OpenStreetMap contributors/);
+  assert.match(SHOPS_ATTRIBUTION, /OpenStreetMap<\/a> contributors/);
 });
 
 test('an area is placed at its middle, and keeps the id of the way or relation it came from', () => {
