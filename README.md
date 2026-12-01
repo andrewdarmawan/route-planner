@@ -143,7 +143,7 @@ Google does not allow Street View images to be drawn on a map that is not Google
 
 On Strava's map pages (the route builder at `https://www.strava.com/maps/create`, and the other pages under `/maps`), a **Layers** button sits in the map's top right corner. It opens a small panel with the viewer's four layers, drawn straight onto Strava's map while you plan:
 
-- **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. On Strava's map the lines are thinner, see-through and drawn just beside each road, so the road, your route and the heatmap stay in sight; the **Strength** slider sets how strong they look. Hover over a road to see its name and count.
+- **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. On Strava's map each road gets a pair of thin, see-through lines, one on each side, so the road, your route and the heatmap stay in sight between them; the **Strength** slider sets how strong they look. Hover over a road to see its name and count.
 - **Rain radar**: JMA's rain for the past hour and the next hour's forecast, with a time slider and **Now** to jump back to the newest picture. It refreshes every 2½ minutes while on.
 - **Shops**: convenience stores (a letter per chain) and michi-no-eki. Hover over a badge to see its name and opening hours.
 - **Blossom and autumn leaves**: cherry, ginkgo and maple spots coloured by how they look on the chosen day (today unless you pick another), with how many of each are at their best. Hover over a dot for its name, stage and usual dates.

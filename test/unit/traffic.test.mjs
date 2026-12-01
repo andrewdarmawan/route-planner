@@ -214,9 +214,9 @@ test('the credit names the source, its licence and who processed it', () => {
 });
 
 test('the roads drawn over another map are thin, see-through and beside the road', async () => {
-  const { trafficBesideLayers, TRAFFIC_HIT_LAYERS } = await import('../../extension/viewer/traffic.js');
+  const { trafficBesideLayers, TRAFFIC_BESIDE_HIT_LAYERS } = await import('../../extension/viewer/traffic.js');
   const layers = trafficBesideLayers({ opacity: 0.5 });
-  assert.deepEqual(layers.map((l) => l.id).sort(), [...TRAFFIC_HIT_LAYERS].sort());
+  assert.deepEqual(layers.map((l) => l.id).sort(), [...TRAFFIC_BESIDE_HIT_LAYERS].sort());
   for (const layer of layers) {
     assert.equal(layer.paint['line-opacity'], 0.5);
     assert.equal(layer.paint['line-offset'][0], 'interpolate');
@@ -230,4 +230,10 @@ test('the roads drawn over another map are thin, see-through and beside the road
   const quiet = evaluate(roads.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 500 }, 13);
   const busy = evaluate(roads.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 20000 }, 13);
   assert.ok(quiet >= 3 && busy > quiet, `${quiet} ${busy}`);
+  // Its pair sits just as far out on the other side, so the road's middle stays clear.
+  const pair = layers.find((l) => l.id === 'traffic-roads-pair');
+  assert.equal(evaluate(pair.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 20000 }, 13), -busy);
+  const motorways = layers.filter((l) => l.id.startsWith('traffic-motorway'));
+  assert.equal(motorways.length, 2);
+  for (const m of motorways) assert.deepEqual(m.paint['line-dasharray'], [2, 1.5]);
 });

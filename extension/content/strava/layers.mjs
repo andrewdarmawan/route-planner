@@ -50,7 +50,7 @@ import { SHOPS_ATTRIBUTION, describeShop, readShops, shopBadges, shopsDataDate }
 import {
   TRAFFIC_ATTRIBUTION,
   TRAFFIC_CLASSES,
-  TRAFFIC_HIT_LAYERS,
+  TRAFFIC_BESIDE_HIT_LAYERS,
   TRAFFIC_MIN_ZOOM,
   TRAFFIC_MOTORWAY,
   TRAFFIC_NO_COUNT,
@@ -71,7 +71,7 @@ const SOURCES = {
 const RAIN_LAYER = `${LAYER_PREFIX}rain`;
 const SHOPS_LAYER = `${LAYER_PREFIX}shops`;
 const SEASONS_LAYER = `${LAYER_PREFIX}seasons`;
-const TRAFFIC_HITS = TRAFFIC_HIT_LAYERS.map((id) => LAYER_PREFIX + id);
+const TRAFFIC_HITS = TRAFFIC_BESIDE_HIT_LAYERS.map((id) => LAYER_PREFIX + id);
 /** How often to look for a newer rain picture while the layer is on. */
 const RAIN_REFRESH_MS = 150 * 1000;
 /** See-through enough to read Strava's map and route underneath. */
@@ -288,7 +288,7 @@ export async function startLayers({ pmtiles }) {
       row.append(line, element('span', null, c === TRAFFIC_NO_COUNT ? 'No count' : c === TRAFFIC_MOTORWAY ? 'Expressway' : c.label));
       list.append(row);
     }
-    traffic.detail.prepend(element('p', 'note', 'Vehicles a day (2021 census), drawn beside each road so the road, your route and the heatmap stay in sight. Bicycles are not allowed on expressways.'), list);
+    traffic.detail.prepend(element('p', 'note', 'Vehicles a day (2021 census), drawn as a pair of lines, one each side of the road, so the road, your route and the heatmap stay in sight. Bicycles are not allowed on expressways.'), list);
     const row = element('label', 'strength');
     row.append('Strength', trafficStrength);
     list.after(row);
