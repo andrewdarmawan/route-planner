@@ -757,7 +757,11 @@ button.primary {
   box-sizing: border-box;
 }
 
-#legend #seasons-list small {
+#legend a {
+  color: inherit;
+}
+
+#legend .seasons-list small {
   margin-left: auto;
 }
 

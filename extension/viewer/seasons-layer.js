@@ -1,11 +1,12 @@
-// The seasons layer on the page and the map: its switch, the day it shows,
-// its dots and the details of a clicked spot. Which trees there are, how
+// The blossom and autumn colours layers on the page and the map: each one's
+// switch, the day it shows, its dots and the details of a clicked spot. Which trees there are, how
 // their dates are worked out and what a spot looks like on a day lives in
 // seasons.js.
 
 import { $, element, setting, showLegendSection } from './dom.js';
 import {
   SEASON_KINDS,
+  SEASON_LAYERS,
   SEASON_STAGES,
   SEASONS_ATTRIBUTION,
   SEASONS_DATES_URL,
@@ -22,8 +23,6 @@ import {
 } from './seasons.js';
 import { osmUrl, shopsDataDate } from './shops.js';
 
-const SOURCE = 'seasons';
-const LAYER = 'seasons';
 /** Spots out of season are only drawn from about this zoom, so the ones in season stand out across the country. */
 const OFF_SEASON_ZOOM = 8;
 
@@ -49,13 +48,17 @@ export function readSeasonData(spotsFile, datesFile) {
  * kind are at their best. Strava's map pages use it too.
  * @param {{spot: object, estimate: object|null}[]} spots
  * @param {number} time the day, as a time
+ * @param {string[]} [kinds] the kinds of tree to draw; all of them if left out.
+ *     A feature's `index` is the spot's place among all the spots either way.
  */
-export function seasonFeatures(spots, time) {
-  const best = Object.fromEntries(SEASON_KINDS.map((kind) => [kind.id, 0]));
-  const features = spots.map(({ spot, estimate }, index) => {
+export function seasonFeatures(spots, time, kinds = SEASON_KINDS.map((kind) => kind.id)) {
+  const best = Object.fromEntries(kinds.map((kind) => [kind, 0]));
+  const features = [];
+  spots.forEach(({ spot, estimate }, index) => {
+    if (!kinds.includes(spot.kind)) return;
     const stage = spotOn(spot.kind, estimate, time)?.stage ?? 'off';
     if (stage === 'peak') best[spot.kind] += 1;
-    return {
+    features.push({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [spot.lon, spot.lat] },
       properties: {
@@ -68,10 +71,13 @@ export function seasonFeatures(spots, time) {
         // The best on top.
         order: -SEASON_STAGES[stage].rank,
       },
-    };
+    });
   });
   return { collection: { type: 'FeatureCollection', features }, best };
 }
+
+/** What a legend says beside a kind of tree: how many spots are at their best. */
+export const bestCount = (count, layer) => (count > 0 ? `${count.toLocaleString('en-US')} ${layer.best}` : `none ${layer.best}`);
 
 /** The map layer that draws the dots. Strava's map pages use it too. */
 export function seasonsLayer(id, source) {
@@ -129,30 +135,88 @@ export function seasonPopupContent(spot) {
     source.textContent = `${spot.how}. From OpenStreetMap.`;
   }
   box.append(source);
+  if (spot.reports) {
+    // The dates above are worked out, not seen: say where to read what the place itself reports.
+    const reports = element('p', 'source');
+    const link = element('a', null, spot.reports.name);
+    link.href = spot.reports.url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    reports.append('Reports from the places themselves: ', link, '.');
+    box.append(reports);
+  }
   return box;
 }
 
 /**
- * Wire up the seasons switch. Nothing is downloaded until the layer is first
- * switched on; then the two data files for all of Japan are downloaded once.
+ * Wire up the blossom and autumn colours switches. Nothing is downloaded
+ * until one of them is first switched on; then the two data files for all of
+ * Japan are downloaded once, for both.
  *
  * @param {Promise<import('../vendor/maplibre/maplibre-gl.mjs').Map>} mapReady resolves once the style has loaded
  * @param {{toast: (message: string) => void, onChange?: () => void}} options
- *     `onChange` is called when the layer is switched off or shows another
+ *     `onChange` is called when a layer is switched off or shows another
  *     day, so that a popup about a spot can be closed
  * @returns {{at: (map: object, point: {x: number, y: number}) => object|null}}
  *     `at` gives the spot drawn at a place on the screen, described for the popup
  */
-export function initSeasons(mapReady, { toast, onChange = () => {} }) {
-  const toggle = $('seasons-toggle');
-  const dayInput = $('seasons-day');
-  const todayButton = $('seasons-today');
-  const dataNote = $('seasons-data-note');
-  const list = $('seasons-list');
-
+export function initSeasons(mapReady, options) {
   // For the tests, and for anyone keeping their own copies of the data files.
   const spotsUrl = setting.get('seasons-spots-url') || SEASONS_SPOTS_URL;
   const datesUrl = setting.get('seasons-dates-url') || SEASONS_DATES_URL;
+
+  /** The data once downloaded, or the download on its way. */
+  let loading = null;
+  async function download() {
+    const get = async (url, what) => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Seasons ${what} request failed: ${response.status}`);
+      return response.json();
+    };
+    const [spotsFile, datesFile] = await Promise.all([get(spotsUrl, 'spots'), get(datesUrl, 'dates')]);
+    return readSeasonData(spotsFile, datesFile);
+  }
+  const load = () => {
+    loading ??= download().catch((error) => {
+      // Forget the failure, so switching off and on tries again.
+      loading = null;
+      throw error;
+    });
+    return loading;
+  };
+
+  // Up to version 0.9 the two were one layer, "Seasons".
+  if (setting.get('seasons') === 'on') for (const layer of SEASON_LAYERS) setting.set(layer.id, 'on');
+  setting.set('seasons', null);
+
+  const layers = SEASON_LAYERS.map((layer) => initSeasonLayer(layer, mapReady, load, options));
+  return {
+    at(map, point) {
+      for (const layer of layers) {
+        const spot = layer.at(map, point);
+        if (spot) return spot;
+      }
+      return null;
+    },
+  };
+}
+
+/** One of the two layers: its switch, its legend, its day and its dots. */
+function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) {
+  const SOURCE = `seasons-${layer.id}`;
+  const LAYER = `seasons-${layer.id}`;
+  const toggle = $(`${layer.id}-toggle`);
+  const dayInput = $(`${layer.id}-day`);
+  const todayButton = $(`${layer.id}-today`);
+  const dataNote = $(`${layer.id}-data-note`);
+  const list = $(`${layer.id}-list`);
+  /** What the tests read: `data-blossom`, `data-blossom-day` and so on. */
+  const flag = (name, value) => {
+    const key = layer.id + name;
+    if (value === null) delete document.body.dataset[key];
+    else document.body.dataset[key] = value;
+  };
+  const kinds = SEASON_KINDS.filter((kind) => layer.kinds.includes(kind.id));
 
   dayInput.value = todayInJapan();
   /** The day "today" was when last looked at. */
@@ -160,9 +224,7 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
   /** The day shown, as a time. An emptied date box means today. */
   const day = () => parseDay(dayInput.value) ?? parseDay(todayInJapan());
 
-  /** The data once downloaded, or the download on its way. */
-  let loading = null;
-  /** The spots, each with the dates worked out for it. */
+  /** The spots of every kind, each with the dates worked out for it. */
   let spots = null;
   let dates = null;
   /** How recent the OpenStreetMap data is. */
@@ -172,7 +234,7 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
   // One row for each kind of tree, with how many spots are at their best.
   const counts = {};
   list.replaceChildren(
-    ...SEASON_KINDS.map((kind) => {
+    ...kinds.map((kind) => {
       const row = element('li');
       const dot = element('i', 'season-dot');
       dot.style.background = stageColor(kind.id, 'peak');
@@ -183,25 +245,14 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
     }),
   );
 
-  async function download() {
-    const get = async (url, what) => {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Seasons ${what} request failed: ${response.status}`);
-      return response.json();
-    };
-    const [spotsFile, datesFile] = await Promise.all([get(spotsUrl, 'spots'), get(datesUrl, 'dates')]);
-    return readSeasonData(spotsFile, datesFile);
-  }
-
   /** The spots as they look on the day shown, as map features. */
   function features() {
     const time = day();
-    const { collection, best } = seasonFeatures(spots, time);
-    for (const kind of SEASON_KINDS) {
-      counts[kind.id].textContent = best[kind.id] > 0 ? `${best[kind.id].toLocaleString('en-US')} at their best` : 'none at their best';
-    }
-    document.body.dataset.seasonsBest = SEASON_KINDS.map((kind) => best[kind.id]).join(',');
-    document.body.dataset.seasonsDay = formatDay(time);
+    const { collection, best } = seasonFeatures(spots, time, layer.kinds);
+    for (const kind of kinds) counts[kind.id].textContent = bestCount(best[kind.id], layer);
+    flag('Best', kinds.map((kind) => best[kind.id]).join(','));
+    flag('Day', formatDay(time));
+    flag('Count', String(collection.features.length));
     return collection;
   }
 
@@ -211,7 +262,6 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
     map.addLayer(seasonsLayer(LAYER, SOURCE));
     const date = shopsDataDate(loadedOsm);
     dataNote.textContent = date ? `Trees from OpenStreetMap, ${date}.` : 'Trees from OpenStreetMap.';
-    document.body.dataset.seasonsCount = String(spots.length);
   }
 
   function wire(map) {
@@ -220,41 +270,38 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
     // Tells the tests that dots have reached the screen.
     map.on('idle', () => {
       if (!toggle.checked || !map.getLayer(LAYER)) return;
-      document.body.dataset.seasonsDrawn = String(map.queryRenderedFeatures({ layers: [LAYER] }).length);
+      flag('Drawn', String(map.queryRenderedFeatures({ layers: [LAYER] }).length));
     });
   }
 
   async function apply() {
     const on = toggle.checked;
-    showLegendSection('legend-seasons', on);
-    setting.set('seasons', on ? 'on' : null);
+    showLegendSection(`legend-${layer.id}`, on);
+    setting.set(layer.id, on ? 'on' : null);
     const map = await mapReady;
     if (on && !map.getSource(SOURCE)) {
       wire(map);
       dataNote.textContent = 'Loading…';
       try {
-        loading ??= download();
-        const loaded = await loading;
+        const loaded = await load();
         spots = loaded.spots;
         dates = loaded.dates;
         loadedOsm = loaded.osm;
         if (!map.getSource(SOURCE)) addToMap(map);
       } catch (error) {
-        // Forget the failure, so switching off and on tries again.
-        loading = null;
-        console.error('Could not load the seasons data', error);
+        console.error(`Could not load the ${layer.title.toLowerCase()} data`, error);
         dataNote.textContent = 'Not available.';
         if (toggle.checked) {
-          document.body.dataset.seasons = 'failed';
-          toast('The blossom and autumn leaves data could not be loaded. Check the connection, then switch Seasons off and on.');
+          flag('', 'failed');
+          toast(`The ${layer.title.toLowerCase()} data could not be loaded. Check the connection, then switch ${layer.label} off and on.`);
         }
         return;
       }
     }
     if (map.getLayer(LAYER)) map.setLayoutProperty(LAYER, 'visibility', toggle.checked ? 'visible' : 'none');
     if (!toggle.checked) onChange();
-    delete document.body.dataset.seasonsDrawn;
-    document.body.dataset.seasons = toggle.checked ? 'on' : 'off';
+    flag('Drawn', null);
+    flag('', toggle.checked ? 'on' : 'off');
   }
 
   async function showDay() {
@@ -262,7 +309,7 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
     const map = await mapReady;
     if (!spots || !map.getSource(SOURCE)) return;
     onChange();
-    delete document.body.dataset.seasonsDrawn;
+    flag('Drawn', null);
     map.getSource(SOURCE).setData(features());
   }
 
@@ -285,7 +332,7 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
   }, 60000);
 
   toggle.addEventListener('change', apply);
-  toggle.checked = setting.get('seasons') === 'on';
+  toggle.checked = setting.get(layer.id) === 'on';
   if (toggle.checked) apply();
 
   return {
@@ -312,6 +359,7 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
         ring: kind.color,
         day: aboutDay(time),
         osmUrl: osmUrl(entry.spot.osm),
+        reports: layer.reports,
       };
     },
   };
