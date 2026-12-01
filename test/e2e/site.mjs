@@ -9,6 +9,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 
+import { shopsFile } from '../../scripts/shops/convert.mjs';
+
 const here = dirname(fileURLToPath(import.meta.url));
 export const root = join(here, '..', '..');
 export const extensionDir = join(root, 'extension');
@@ -79,7 +81,25 @@ const rainForecast = Array.from({ length: 12 }, (_, i) => ({
   elements: ['hrpns', 'hrpns_nd'],
 }));
 /** How often the stand-in data hosts were asked, for the tests to read. */
-export const requests = { traffic: 0, rain: { lists: 0, tiles: 0, odd: 0, slow: 0 }, osmAgents: [] };
+export const requests = { traffic: 0, rain: { lists: 0, tiles: 0, odd: 0, slow: 0 }, osmAgents: [], shops: 0 };
+
+// A stand-in for the shops data file: a few made-up places around the test
+// route, put through the same code that builds the real file. The 7-Eleven
+// sits exactly on the route's start, where a test can click it.
+const place = (id, lon, lat, tags) => ({ type: 'Feature', id, geometry: { type: 'Point', coordinates: [lon, lat] }, properties: tags });
+const shopsData = JSON.stringify(
+  shopsFile(
+    [
+      place('n101', 139.0855, 35.9917, { shop: 'convenience', brand: 'セブン-イレブン', name: 'セブン-イレブン 秩父テスト店', opening_hours: '24/7' }),
+      place('n102', 139.14, 36.0, { shop: 'convenience', brand: 'FamilyMart', name: 'ファミリーマート 試験店' }),
+      place('n103', 139.17, 35.985, { shop: 'convenience', brand: 'Lawson', name: 'ローソン 試験店', opening_hours: 'Mo-Su 06:00-24:00' }),
+      place('n104', 139.15, 35.97, { shop: 'convenience', name: '山田商店' }),
+      place('w105', 139.155, 36.015, { highway: 'rest_area', name: '道の駅 テスト' }),
+      place('n106', 139.12, 36.02, { shop: 'supermarket', name: 'Not a kind the layer shows' }),
+    ],
+    { generated: '2026-12-01T03:17:00Z', osm: '2026-11-30T21:20:00Z' },
+  ).file,
+);
 
 export const stravaPage = await readFile(join(here, 'site', 'strava.html'));
 export const pageImport = await readFile(join(extensionDir, 'content', 'strava', 'page-import.js'), 'utf8');
@@ -157,6 +177,10 @@ export const server = http.createServer((req, res) => {
         send();
       }
     }
+  } else if (url.pathname === '/shops-japan.json') {
+    // No CORS headers: read through the extension's own permissions.
+    requests.shops++;
+    res.writeHead(200, { 'content-type': 'application/json' }).end(shopsData);
   } else if (url.pathname === '/notes.txt') {
     res.writeHead(200, {
       'content-type': 'text/plain',

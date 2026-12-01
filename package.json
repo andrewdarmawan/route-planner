@@ -1,6 +1,6 @@
 {
   "name": "route-planner",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Personal cycling route tools: a Firefox and Chrome extension that opens GPX downloads on a map.",
   "type": "module",

@@ -1,13 +1,14 @@
 // What the map offers beyond the route: the road traffic layer, the rain
-// layer (wired up in rain-layer.js), and a popup for the spot that was
-// clicked, with a link to Street View and, when the traffic layer is on, the
-// numbers of the road there. This file is the part that touches the page and
+// layer (wired up in rain-layer.js), the shops layer (shops-layer.js), and a
+// popup for the spot that was clicked, with a link to Street View and, when
+// those layers are on, the shop there and the numbers of the road there. This file is the part that touches the page and
 // the map; what the traffic layer is and how it is drawn lives in traffic.js.
 
 import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 
 import { $, element, setting, showLegendSection } from './dom.js';
 import { initRain } from './rain-layer.js';
+import { initShops, shopPopupContent } from './shops-layer.js';
 import { streetViewUrl } from './streetview.js';
 import {
   TRAFFIC_CLASSES,
@@ -117,6 +118,13 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
   const zoomHint = $('traffic-zoom-hint');
   buildLegend();
   initRain(mapReady, { toast });
+  const shops = initShops(mapReady, {
+    toast,
+    // A popup about a shop goes when the shops do.
+    onOff: () => {
+      if (popup?.getElement()?.querySelector('.shop-popup')) popup.remove();
+    },
+  });
 
   // For development and for anyone hosting their own copy of the tiles.
   const url = setting.get('traffic-url') || TRAFFIC_TILES_URL;
@@ -162,8 +170,9 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
   mapReady.then((map) => {
     let waiting = null;
 
-    function openPopup(lngLat, feature, heading) {
+    function openPopup(lngLat, feature, heading, shop) {
       const box = element('div', 'spot-popup');
+      if (shop) box.append(shopPopupContent(shop));
       if (feature) box.append(roadPopupContent(describeRoad(feature.properties)));
       const link = streetViewLink(lngLat, heading);
       if (link) box.append(link);
@@ -186,12 +195,28 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
 
       // Looked up now, while the map is as it was when clicked.
       const [feature] = roadsAt(map, event.point);
+      const shop = shops.at(map, event.point);
       const heading = routeHeadingAt(event);
       const { lngLat } = event;
       // Wait to see whether this turns out to be a double-click.
-      waiting = setTimeout(() => openPopup(lngLat, feature, heading), DOUBLE_CLICK_MS);
+      waiting = setTimeout(() => openPopup(lngLat, feature, heading, shop), DOUBLE_CLICK_MS);
     });
     map.on('dblclick', () => clearTimeout(waiting));
+
+    // A hand over anything that has details to show.
+    let pending = null;
+    map.on('mousemove', (event) => {
+      if (pending) {
+        pending = event;
+        return;
+      }
+      pending = event;
+      requestAnimationFrame(() => {
+        const { point } = pending;
+        pending = null;
+        map.getCanvas().style.cursor = roadsAt(map, point).length || shops.at(map, point) ? 'pointer' : '';
+      });
+    });
   });
 
   /** Listen to the map for the traffic layer. Done once, the first time it is switched on. */
@@ -219,17 +244,6 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
     map.on('zoom', () => {
       zoomHint.hidden = map.getZoom() >= TRAFFIC_MIN_ZOOM;
     });
-
-    let pending = null;
-    map.on('mousemove', (event) => {
-      if (!toggle.checked) return;
-      pending = event;
-      requestAnimationFrame(() => {
-        if (!pending) return;
-        map.getCanvas().style.cursor = roadsAt(map, pending.point).length ? 'pointer' : '';
-        pending = null;
-      });
-    });
   }
 
   async function apply() {
@@ -254,10 +268,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
     }
     if (!onMap(map)) return;
     for (const id of layerIds) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-    if (!on) {
-      if (popup?.getElement()?.querySelector('.road-popup')) popup.remove();
-      map.getCanvas().style.cursor = '';
-    }
+    if (!on && popup?.getElement()?.querySelector('.road-popup:not(.shop-popup)')) popup.remove();
     delete document.body.dataset.trafficRoads;
     document.body.dataset.traffic = on ? 'on' : 'off';
   }

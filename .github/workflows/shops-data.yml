@@ -1,0 +1,134 @@
+# Builds the data file for the viewer's shops layer from OpenStreetMap and
+# puts it on the `data` branch, where the viewer downloads it from.
+#
+# It takes a daily extract of Japan (OpenStreetMap France's, or Geofabrik's),
+# which is what OpenStreetMap asks bulk users to use instead of its live
+# servers, keeps the kinds of place listed in extension/viewer/shops.js, and
+# writes one small file.
+#
+# On a pull request it only builds, so a change to the lists can be checked
+# before it is merged. The file is published from the main branch only.
+
+name: Shops data
+
+on:
+  schedule:
+    # 03:17 UTC on the 3rd of each month.
+    - cron: '17 3 3 * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/shops/**'
+      - 'extension/viewer/shops.js'
+      - '.github/workflows/shops-data.yml'
+  pull_request:
+    paths:
+      - 'scripts/shops/**'
+      - 'extension/viewer/shops.js'
+      - '.github/workflows/shops-data.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shops-data-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Long enough for the slow Geofabrik fallback below (about 65 minutes).
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install osmium
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+
+      - name: Download the OpenStreetMap extract of Japan
+        # Geofabrik limits how fast GitHub's machines may download: about
+        # 0.7 MB a second when this was first run, over an hour for this file.
+        # So OpenStreetMap France's daily extract of Japan is tried first, and
+        # given up on if it is no faster. Geofabrik's is the fallback, with
+        # as long as it takes, picking up where it left off after a break.
+        run: |
+          fetch() {
+            curl --fail --location --no-progress-meter --output japan.osm.pbf \
+              --write-out '%{url_effective}: %{size_download} bytes at %{speed_download} bytes a second\n' "$@"
+          }
+          if ! fetch --speed-limit 2000000 --speed-time 120 https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf; then
+            echo "The first source failed or was too slow. Trying Geofabrik."
+            rm -f japan.osm.pbf
+            fetch --retry 5 --retry-all-errors --continue-at - https://download.geofabrik.de/asia/japan-latest.osm.pbf
+          fi
+          ls -l japan.osm.pbf
+
+      - name: Keep the places the layer shows
+        run: |
+          osmium tags-filter japan.osm.pbf $(node scripts/shops/build.mjs filters) -o places.osm.pbf
+          osmium export places.osm.pbf -f geojsonseq --add-unique-id=type_id -o places.geojsonseq
+
+      - name: Write the data file
+        # The minimums stop a broken extract from replacing a good file. They
+        # are well under the real numbers: Japan has more than 50,000
+        # convenience stores and about 1,200 michi-no-eki.
+        run: |
+          set -o pipefail
+          mkdir out
+          # How recent the data is: from the file's header where the extract
+          # says, otherwise from the newest object in it (which reads it all).
+          osm="$(osmium fileinfo -g header.option.osmosis_replication_timestamp japan.osm.pbf 2>/dev/null || true)"
+          [ -n "$osm" ] || osm="$(osmium fileinfo -e -g data.timestamp.last japan.osm.pbf)"
+          echo "OpenStreetMap data up to $osm"
+          node scripts/shops/build.mjs convert places.geojsonseq out/shops-japan.json \
+            --osm "$osm" \
+            --min seven=8000 --min familymart=6000 --min lawson=5000 --min michi_no_eki=200 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shops-japan
+          path: out/shops-japan.json
+          retention-days: 14
+
+  publish:
+    # From the main branch only: a pull request builds the file but cannot replace the published one.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: shops-japan
+          path: out
+
+      - name: Replace the data branch
+        # One commit that replaces the last, so the repository does not grow
+        # by a few megabytes every month.
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          printf '%s\n' \
+            '# Shops data' \
+            '' \
+            '`shops-japan.json` is read by the shops layer of the GPX viewer. It is built from' \
+            'OpenStreetMap by `.github/workflows/shops-data.yml` on the main branch, and this' \
+            'branch is replaced each time that runs.' \
+            '' \
+            'The data is © OpenStreetMap contributors, available under the Open Database License:' \
+            'https://www.openstreetmap.org/copyright' > README.md
+          git init --quiet --initial-branch=data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add shops-japan.json README.md
+          git commit --quiet --message "Shops data from OpenStreetMap, $(date -u +%Y-%m-%d)"
+          git push --force "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" data

@@ -480,6 +480,91 @@ try {
     await closeTabAndReturn(siteHandle);
   });
 
+  await step('the shops layer downloads its data only when switched on, and a clicked badge says what it is', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    // Point the layer at the test website instead of the real data file.
+    await driver.executeScript("localStorage.setItem('shops-url', arguments[0])", `${site}shops-japan.json`);
+    await driver.navigate().refresh();
+    try {
+      await driver.findElement(By.id('file-input')).sendKeys(fixture);
+      await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+      const toggle = await driver.findElement(By.id('shops-toggle'));
+      const section = await driver.findElement(By.id('legend-shops'));
+      const data = (name) => driver.executeScript('return document.body.dataset[arguments[0]]', name);
+      assert.equal(await toggle.isSelected(), false, 'the layer starts switched off');
+      assert.equal(await section.isDisplayed(), false);
+      await driver.sleep(1000);
+      assert.equal(requests.shops, 0, 'the shops data was downloaded before the layer was switched on');
+
+      const webgl = await driver.executeScript(
+        "return Boolean(document.createElement('canvas').getContext('webgl2'))",
+      );
+      if (webgl) await driver.wait(until.elementLocated(By.css('body[data-map="ready"]')), 15000);
+
+      await toggle.click();
+      await driver.wait(until.elementIsVisible(section), 5000);
+      // Two kinds of place and nine chains.
+      assert.equal((await driver.findElements(By.css('#shops-list li'))).length, 11);
+
+      if (!webgl) {
+        console.log('        (this Firefox has no WebGL, so the badges themselves were not checked; try HEADED=1)');
+      } else {
+        await driver.wait(until.elementLocated(By.css('body[data-shops="on"]')), 10000);
+        assert.equal(requests.shops, 1);
+        // Five of the six made-up places are kinds the layer shows.
+        assert.equal(await data('shopsCount'), '5');
+        await driver.wait(async () => Number(await data('shopsDrawn')) === 5, 15000, 'the badges never reached the map');
+        assert.match(await driver.findElement(By.id('shops-data-note')).getText(), /OpenStreetMap data from 30 Nov 2026/);
+        assert.match(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /OpenStreetMap contributors/);
+        await driver.sleep(500);
+        await screenshot('viewer-shops');
+
+        // The made-up 7-Eleven is on the route's start. The start dot lets clicks through.
+        const [x, y] = await driver.executeScript(
+          `const r = document.querySelector('.marker-start').getBoundingClientRect();
+           return [r.left + r.width / 2, r.top + r.height / 2];`,
+        );
+        await driver.actions().move({ x: Math.round(x), y: Math.round(y) }).click().perform();
+        const popup = await driver.wait(until.elementLocated(By.css('.spot-popup .shop-popup')), 5000);
+        const text = await popup.getText();
+        assert.match(text, /セブン-イレブン 秩父テスト店/);
+        assert.match(text, /7-Eleven/);
+        assert.match(text, /Open 24 hours/);
+        const link = await popup.findElement(By.css('a'));
+        assert.equal(await link.getAttribute('href'), 'https://www.openstreetmap.org/node/101');
+        // Street View is still offered for the same spot.
+        assert.equal((await driver.findElements(By.css('.spot-popup a.street-view'))).length, 1);
+        await screenshot('viewer-shops-popup');
+
+        // Switching the layer off takes the shop's popup with it.
+        await driver.findElement(By.id('shops-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-shops="off"]')), 5000);
+        assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 0, 'the shop popup stayed after the layer was switched off');
+        await driver.findElement(By.id('shops-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-shops="on"]')), 5000);
+
+        // Switched on, it stays on for the next route, and off and on again does not download twice.
+        await driver.navigate().refresh();
+        await driver.wait(until.elementLocated(By.css('body[data-shops="on"]')), 10000);
+        assert.equal(await driver.findElement(By.id('shops-toggle')).isSelected(), true);
+        const downloads = requests.shops;
+        await driver.findElement(By.id('shops-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-shops="off"]')), 5000);
+        await driver.findElement(By.id('shops-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-shops="on"]')), 5000);
+        assert.equal(requests.shops, downloads, 'the data was downloaded again for a second switch-on');
+      }
+
+      await driver.findElement(By.id('shops-toggle')).click();
+      await driver.wait(until.elementLocated(By.css('body[data-shops="off"]')), 5000);
+      assert.equal(await driver.findElement(By.id('legend')).isDisplayed(), false);
+    } finally {
+      await driver.executeScript("localStorage.removeItem('shops-url'); localStorage.removeItem('shops');");
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
   await step('OpenStreetMap tile requests from the viewer name the app, and no others do', async () => {
     const tile = 'https://tile.openstreetmap.org/0/0/0.png';
     await driver.switchTo().newWindow('tab');

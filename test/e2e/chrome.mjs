@@ -307,6 +307,39 @@ try {
     await page.close();
   });
 
+  await step('the shops layer downloads its data once and a clicked badge says what it is', async () => {
+    const page = await openViewer();
+    await page.evaluate((url) => localStorage.setItem('shops-url', url), `${site}shops-japan.json`);
+    await page.reload();
+    try {
+      await openFixture(page);
+      await sleep(500);
+      assert.equal(requests.shops, 0, 'the shops data was downloaded before the layer was switched on');
+      await page.click('#shops-toggle');
+      await page.waitForSelector('body[data-shops="on"]', { timeout: 10000 });
+      assert.equal(await data(page, 'shopsCount'), '5');
+      await until(async () => Number(await data(page, 'shopsDrawn')) === 5, 'the badges never reached the map');
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-shops.png') });
+      const start = await page.locator('.marker-start').boundingBox();
+      await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+      const popup = page.locator('.spot-popup .shop-popup');
+      await popup.waitFor({ timeout: 5000 });
+      assert.match(await popup.innerText(), /セブン-イレブン 秩父テスト店[\s\S]*7-Eleven[\s\S]*Open 24 hours/);
+      assert.equal(await popup.locator('a').getAttribute('href'), 'https://www.openstreetmap.org/node/101');
+      assert.equal(requests.shops, 1);
+      // Switching the layer off takes the shop's popup with it.
+      await page.click('#shops-toggle');
+      await page.waitForSelector('body[data-shops="off"]', { timeout: 5000 });
+      assert.equal(await page.locator('.spot-popup').count(), 0);
+    } finally {
+      await page.evaluate(() => {
+        localStorage.removeItem('shops-url');
+        localStorage.removeItem('shops');
+      });
+    }
+    await page.close();
+  });
+
   await step('OpenStreetMap tile requests from the viewer name the app, and no others do', async () => {
     // The rule is kept by the browser, so it applies with the worker asleep.
     const page = await openViewer();
