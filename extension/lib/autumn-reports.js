@@ -13,9 +13,11 @@
 //     a time with a pause between them, and kept on this computer so the
 //     same page is not asked for again for hours (a place's address: ever).
 //
-// tenki.jp's pages give a place's name, town and address but not where it is
-// on a map, so each address is looked up once with the address search of
-// the Geospatial Information Authority of Japan (地理院地図's own search).
+// Where each place is comes from the map on a listing's first page, which
+// tenki.jp draws from a script with every place's position. The rare place
+// missing from it is placed by the address on its own page, looked up once
+// with the address search of the Geospatial Information Authority of Japan
+// (地理院地図's own search).
 //
 // This file has no page, map or network in it: it reads the pages' text and
 // decides what to ask for. autumn-reports-loader.js does the asking.
@@ -160,27 +162,53 @@ export function pageText(html) {
 
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 
+/** A town as the lists give it; not a prefecture, which is what the popularity ranking puts there. */
+const townOnly = (city) => (city.length <= 20 && !/^(北海道|東京都|京都府|大阪府|[^\s\d]{2,3}県)$/.test(city) ? city : '');
+
 /**
- * One link to a place, read. The link's words run together as
- * "高尾山 八王子市 色あせ始め 色あせ始め 高尾山 例年の見頃：11月中旬～12月上旬 …"
- * in the lists and as "高尾山 色あせ始め 色あせ始め 高尾山八王子市" in the
- * rankings: the name, the town, and the state twice (a picture and a word).
+ * One link to a place, read. On tenki.jp's pages (checked live on
+ * 1 December 2026) the photo's description comes first, so the words run
+ * "小金井公園 小金井公園 小金井市 紅葉見頃 紅葉見頃 例年の見頃：… description"
+ * in the list, "高尾山 色あせ始め 色あせ始め 高尾山八王子市" in the box of
+ * popular places, and "東福寺通天橋 4位 東福寺通天橋 京都府 紅葉見頃 紅葉見頃"
+ * in the popularity ranking: the name, the town, and the state twice (a
+ * picture and a word). A state word later on is the description's.
  * @returns {{name: string, city: string, status: string, usual: string}|null}
  *     null when the link does not say what state the place is in
  */
 export function readEntry(text) {
-  const words = oneLine(text);
+  // The prefecture's popularity ranking puts "4位" between the photo and the name.
+  const words = oneLine(String(text ?? '').replace(/(^|\s)\d{1,3}位(?=\s)/g, ' '));
   const states = [...words.matchAll(STATUS_WORDS)];
   if (states.length === 0) return null;
   const first = states[0];
-  const last = states.at(-1);
+  // The state is said once or twice in a row (a picture and a word). A state
+  // word further on is in the place's description ("落葉後も…", "色づき始めます").
+  let end = first.index + first[0].length;
+  for (const next of states.slice(1)) {
+    if (words.slice(end, next.index).trim()) break;
+    end = next.index + next[0].length;
+  }
   const head = words.slice(0, first.index).trim();
-  let tail = words.slice(last.index + last[0].length).trim();
+  let tail = words.slice(end).trim();
   let usual = '';
   const usually = /例年の見頃\s*[:：]?\s*/.exec(tail);
   if (usually) {
     usual = (/^[^\s。]{1,30}/.exec(tail.slice(usually.index + usually[0].length)) ?? [''])[0];
     tail = tail.slice(0, usually.index).trim();
+  }
+  // The photo's description comes first on the real pages, so the lists
+  // begin "小金井公園 小金井公園 小金井市 紅葉見頃 …": the name twice, then the town.
+  let twice = '';
+  for (let i = head.indexOf(' '); i > 0; i = head.indexOf(' ', i + 1)) {
+    const once = head.slice(0, i);
+    const after = head.slice(i + 1);
+    if (after.startsWith(once) && (after.length === once.length || after[once.length] === ' ')) twice = once;
+  }
+  if (twice) {
+    const city = head.slice(twice.length * 2 + 1).trim();
+    if (twice.length > 60) return null;
+    return { name: twice, city: townOnly(city), status: STATUS_BY_WORD.get(first[0]).id, usual };
   }
   // The name is what the two ends share: "高尾山 八王子市 … 高尾山" in the
   // lists, "高尾山 … 高尾山 高尾山八王子市" in the rankings (a picture's
@@ -201,19 +229,21 @@ export function readEntry(text) {
     name = tail || head;
   }
   if (!name || name.length > 60) return null;
-  return { name, city: city.length <= 20 ? city : '', status: STATUS_BY_WORD.get(first[0]).id, usual };
+  return { name, city: townOnly(city), status: STATUS_BY_WORD.get(first[0]).id, usual };
 }
 
 /**
  * A listing page, read.
  * @param {string} html
  * @returns {{spots: {id: string, path: string, name: string, city: string, status: string, usual: string}[],
- *     pages: number, issued: {year: number|null, day: number, hour: number, minute: number}|null, title: string}}
+ *     pages: number, issued: {year: number|null, day: number, hour: number, minute: number, time?: number}|null, title: string}}
  *     the places the page gives a state for, how many pages the listing
- *     has, when the states were given out, and the page's title and
+ *     has, when the states were given out (time: the heading's own
+ *     <time datetime>, where it has one), and the page's title and
  *     headings (to tell that it is the prefecture asked for)
+ * @param {{region?: number, prefecture?: number}} [listing] the listing read: links to other listings' places are left out
  */
-export function readListing(html) {
+export function readListing(html, { region, prefecture } = {}) {
   const page = String(html ?? '');
   const spots = new Map();
   let pages = 1;
@@ -228,6 +258,7 @@ export function readListing(html) {
     if (more && LISTING_PATH.test(path)) pages = Math.max(pages, Number(more[1]));
     const spot = SPOT_PATH.exec(path);
     if (!spot) continue;
+    if ((region !== undefined && Number(spot[1]) !== region) || (prefecture !== undefined && Number(spot[2]) !== prefecture)) continue;
     const entry = readEntry(pageText(match[3]));
     if (!entry) continue;
     const id = spot[3];
@@ -238,12 +269,43 @@ export function readListing(html) {
   const text = pageText(page);
   const given = /(?:(20\d{2})\s*)?(\d{1,2})日\s*(\d{1,2})[:：](\d{2})\s*発表/.exec(text);
   const issued = given ? { year: given[1] ? Number(given[1]) : null, day: Number(given[2]), hour: Number(given[3]), minute: Number(given[4]) } : null;
+  // The heading also says it as <time datetime="2026-12-01T15:00:00+09:00">, month and all.
+  for (const [heading] of page.matchAll(/<h2\b[^>]*>[\s\S]*?<\/h2\s*>/gi)) {
+    if (!heading.includes('発表')) continue;
+    const time = Date.parse(/<time\b[^>]*?\bdatetime\s*=\s*"([^"]{10,40})"/i.exec(heading)?.[1] ?? '');
+    if (issued && Number.isFinite(time)) issued.time = time;
+    break;
+  }
   // The page's title and its main heading. Not the other headings: "今日の天気(東京都)" names a prefecture too.
   const title = [/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(page)?.[1], /<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i.exec(page)?.[1]]
     .filter(Boolean)
     .map((piece) => oneLine(pageText(piece)))
     .join(' | ');
   return { spots: [...spots.values()], pages: Math.min(pages, 10), issued, title };
+}
+
+/**
+ * The places on a listing page's own map, with tenki.jp's position for each.
+ * Page 1 of a listing draws its map from a script that lists every place of
+ * the listing, on all its pages, and some of the neighbouring listings':
+ *   spot_entries.push({'id':34655,'lat':35.625,'lon':139.243,'rank':3,'popup':'…
+ *     <a href="/kouyou/3/16/34655.html">高尾山</a>…紅葉見頃情報：色あせ始め…'});
+ * Only the listing's own places are kept (by the region and prefecture in
+ * the link), so a neighbour's places are not filed under this prefecture.
+ * @returns {{id: string, path: string, name: string, status: string, lon: number, lat: number}[]}
+ */
+export function readMapSpots(html, region, prefecture) {
+  const spots = new Map();
+  for (const [, entry] of String(html ?? '').matchAll(/spot_entries\.push\(\{([\s\S]*?)\}\);/g)) {
+    const lat = Number(/'lat'\s*:\s*(-?[\d.]+)/.exec(entry)?.[1]);
+    const lon = Number(/'lon'\s*:\s*(-?[\d.]+)/.exec(entry)?.[1]);
+    const link = /<a href="(\/kouyou\/(\d{1,2})\/(\d{1,2})\/(\d{1,9})\.html)">([^<]{1,100})<\/a>/.exec(entry);
+    const status = STATUS_BY_WORD.get(/紅葉見頃情報：([^<]{1,10})</.exec(entry)?.[1]?.trim());
+    if (!link || Number(link[2]) !== region || Number(link[3]) !== prefecture || !status || !inJapan(lon, lat)) continue;
+    const name = oneLine(decode(link[5]));
+    if (name && !spots.has(link[4])) spots.set(link[4], { id: link[4], path: link[1], name, status: status.id, lon, lat });
+  }
+  return [...spots.values()];
 }
 
 const JAPAN_MS = 9 * 3600000;
@@ -324,6 +386,25 @@ export function readPrefecture(answer) {
 export const cellOf = (lon, lat) => `${Math.floor(lat * 10)},${Math.floor(lon * 10)}`;
 /** The middle of that square, which is what is sent to the reverse lookup rather than the exact place looked at. */
 export const cellCentre = (lon, lat) => [(Math.floor(lon * 10) + 0.5) / 10, (Math.floor(lat * 10) + 0.5) / 10];
+
+/**
+ * Where to ask which prefecture a square is in: its middle, then, for when
+ * that is at sea, a point just inside each corner, the corner nearest the
+ * place first. All are points of the square, never the exact place.
+ */
+export function cellPoints(lon, lat) {
+  const west = Math.floor(lon * 10) / 10;
+  const south = Math.floor(lat * 10) / 10;
+  const round = (value) => Math.round(value * 1e4) / 1e4;
+  const corners = [
+    [west + 0.01, south + 0.01],
+    [west + 0.09, south + 0.01],
+    [west + 0.01, south + 0.09],
+    [west + 0.09, south + 0.09],
+  ].map(([x, y]) => [round(x), round(y)]);
+  corners.sort((a, b) => Math.hypot(a[0] - lon, a[1] - lat) - Math.hypot(b[0] - lon, b[1] - lat));
+  return [cellCentre(lon, lat), ...corners];
+}
 
 // --------------------------------------------------------------- on the map
 

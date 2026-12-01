@@ -72,7 +72,7 @@ export function initReports(mapReady, { shown, onShownChange, toast, onChange = 
   const fetchText = async (url) => {
     // No cookies and no word of where the request comes from: only the page asked for.
     const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-    if (!response.ok) throw new Error(`${response.status} for ${url}`);
+    if (!response.ok) throw Object.assign(new Error(`${response.status} for ${url}`), { status: response.status });
     return response.text();
   };
   const reports = createAutumnReports({

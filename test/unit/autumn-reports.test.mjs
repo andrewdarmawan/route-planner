@@ -9,6 +9,7 @@ import {
   REPORT_PREFECTURES,
   REPORT_STATUSES,
   cellCentre,
+  cellPoints,
   cellOf,
   describeReport,
   geocodeQuery,
@@ -19,6 +20,7 @@ import {
   readEntry,
   readGeocode,
   readListing,
+  readMapSpots,
   readPrefecture,
   reportFeatures,
   reportsFetchAllowed,
@@ -26,16 +28,16 @@ import {
 } from '../../extension/lib/autumn-reports.js';
 import { LISTING_FRESH_MS, PAGE_PAUSE_MS, createAutumnReports } from '../../extension/lib/autumn-reports-loader.js';
 
-const listEntry = ({ id, name, city, status, usual = '11月中旬～12月上旬', pref = 16 }) => `
-  <li class="spot"><a href="/kouyou/3/${pref}/${id}.html">
+const listEntry = ({ id, name, city, status, usual = '11月中旬～12月上旬', region = 3, pref = 16 }) => `
+  <li class="spot"><a href="/kouyou/${region}/${pref}/${id}.html">
     <p class="name">${name}<span class="city">${city}</span></p>
     <p class="state"><img src="/images/icon/kouyou/${status}.png" alt="${status}">${status}</p>
     <img class="photo" src="/photo/${id}.jpg" alt="${name}">
     <p class="usual">例年の見頃：${usual}</p>
     <p class="words">都内でも有数のスポットです。約300mの並木が色づくと…</p>
   </a></li>`;
-const rankEntry = ({ id, name, city, status, pref = 16 }) => `
-  <li><a href='https://tenki.jp/kouyou/3/${pref}/${id}.html'><span>${name}</span> <img alt="${status}" src="x.png"><span>${status}</span> <img src="p.jpg" alt="${name}"><span>${name}</span><span>${city}</span></a></li>`;
+const rankEntry = ({ id, name, city, status, region = 3, pref = 16 }) => `
+  <li><a href='https://tenki.jp/kouyou/${region}/${pref}/${id}.html'><span>${name}</span> <img alt="${status}" src="x.png"><span>${status}</span> <img src="p.jpg" alt="${name}"><span>${name}</span><span>${city}</span></a></li>`;
 const listingPage = ({ title = '東京都の紅葉見頃時期・天気情報 2026', issued = '01日15:00発表', ranking = [], list = [], pages = 1, pref = 16 }) => `<!doctype html>
 <html><head><title>${title} - 日本気象協会 tenki.jp</title><script>var spots = [{"href": "/kouyou/3/16/99999.html"}];</script></head>
 <body><h1>${title}</h1><h2>${title}${issued}</h2>
@@ -222,15 +224,22 @@ test('reports become map features and words', () => {
 
 // ----------------------------------------------------------------- the loader
 
-function standIn({ pages, addresses = {}, prefecture = '13201', coordinates = {} }) {
+function standIn({ pages, addresses = {}, prefecture = '13201', coordinates = {}, land = null }) {
   const asked = [];
+  /** Set to make every answer fail, as with the network down. */
+  const state = { offline: false };
   let clock = Date.parse('2026-12-01T16:40:00Z');
   let saved = null;
   const waits = [];
   const fetchText = async (url) => {
     asked.push(url);
+    if (state.offline) throw new TypeError('NetworkError when attempting to fetch resource.');
     const { pathname, searchParams } = new URL(url);
-    if (pathname.endsWith('/LonLatToAddress')) return JSON.stringify(prefecture ? { results: { muniCd: prefecture, lv01Nm: 'x' } } : {});
+    if (pathname.endsWith('/LonLatToAddress')) {
+      // land: which points are on land, where only some are.
+      const onLand = land ? land(Number(searchParams.get('lon')), Number(searchParams.get('lat'))) : Boolean(prefecture);
+      return JSON.stringify(onLand ? { results: { muniCd: prefecture, lv01Nm: 'x' } } : {});
+    }
     if (pathname.endsWith('/AddressSearch')) {
       const found = coordinates[searchParams.get('q')];
       return JSON.stringify(found ? [{ geometry: { coordinates: found, type: 'Point' }, type: 'Feature', properties: { title: searchParams.get('q') } }] : []);
@@ -238,7 +247,7 @@ function standIn({ pages, addresses = {}, prefecture = '13201', coordinates = {}
     if (pathname in pages) return pages[pathname];
     const id = /\/(\d+)\.html$/.exec(pathname)?.[1];
     if (id && id in addresses) return spotPage(addresses[id]);
-    throw new Error(`404 for ${url}`);
+    throw Object.assign(new Error(`404 for ${url}`), { status: 404 });
   };
   const reports = () =>
     createAutumnReports({
@@ -250,7 +259,7 @@ function standIn({ pages, addresses = {}, prefecture = '13201', coordinates = {}
         clock += ms;
       },
     });
-  return { asked, waits, reports, tick: (ms) => void (clock += ms), saved: () => saved };
+  return { asked, waits, reports, state, tick: (ms) => void (clock += ms), saved: () => saved };
 }
 
 const tokyo = {
@@ -338,9 +347,15 @@ test('the loader stops when told to, shows what it remembers first, and reads no
   assert.equal(second.placed, 2);
   assert.equal(second.done, true);
 
+  // At sea: the middle and the four corners of the square are asked, once a week at most.
   const sea = standIn({ pages: {}, prefecture: null });
   assert.equal(await sea.reports().load({ lon: 141.5, lat: 34.0 }), null);
-  assert.equal(sea.asked.length, 1);
+  assert.equal(sea.asked.length, 5);
+  assert.equal(await sea.reports().load({ lon: 141.5, lat: 34.0 }), null);
+  assert.equal(sea.asked.length, 5);
+  sea.tick(8 * 24 * 3600000);
+  await sea.reports().load({ lon: 141.5, lat: 34.0 });
+  assert.equal(sea.asked.length, 10);
   // Okinawa has no pages.
   const okinawa = standIn({ pages: {}, prefecture: '47201' });
   assert.equal(await okinawa.reports().load({ lon: 127.68, lat: 26.21 }), null);
@@ -357,12 +372,126 @@ test('a page that names another prefecture, or cannot be had, gives an error and
 });
 
 test('Hokkaido is read from its four pages', async () => {
-  const page = (name, id) => listingPage({ title: `${name}の紅葉見頃時期・天気情報 2026`, list: [{ id, name: `${name}の滝`, city: '札幌市', status: '落葉', pref: 1 }] });
+  const page = (name, id, pref) => listingPage({ title: `${name}の紅葉見頃時期・天気情報 2026`, list: [{ id, name: `${name}の滝`, city: '札幌市', status: '落葉', region: 1, pref }] });
   const site = standIn({
     prefecture: '01101',
-    pages: { '/kouyou/1/1/': page('道北', 11), '/kouyou/1/2/': page('道央', 12), '/kouyou/1/3/': page('道東', 13), '/kouyou/1/4/': page('道南', 14) },
+    pages: { '/kouyou/1/1/': page('道北', 11, 1), '/kouyou/1/2/': page('道央', 12, 2), '/kouyou/1/3/': page('道東', 13, 3), '/kouyou/1/4/': page('道南', 14, 4) },
   });
   const result = await site.reports().load({ lon: 141.35, lat: 43.06 });
   assert.deepEqual(result.spots.map((spot) => spot.name), ['道北の滝', '道央の滝', '道東の滝', '道南の滝']);
   assert.equal(result.name, '北海道');
+});
+
+test("a listing page's map script gives each of its own places with tenki.jp's position", () => {
+  // Made-up places, laid out as the real pages' script was on 1 December 2026.
+  const entry = (id, lat, lon, rank, path, name, word) =>
+    `spot_entries.push({'id':${id},'lat':${lat},'lon':${lon},'rank':${rank},'popup':'<div class="clearfix"><div class="map-point-kouyou-name" style="width:215px;"><a href="${path}">${name}</a></div><div class="map-point-kouyou-img"><a href="${path}"><img src="x.jpg" alt="${name}" title="${name}"></a></div><div class="map-point-kouyou-info"><span class="map-point-kouyou-telop">紅葉見頃情報：${word}</span><br><span class="map-point-kouyou-kind">紅葉の情報：モミジ</span></div></div>'});`;
+  const page = `<html><head><script>
+var spot_entries = [];
+${entry(90001, 35.62501495544488, 139.24321873237227, 3, '/kouyou/3/16/90001.html', '見本山', '色あせ始め')}
+${entry(90002, 35.70476433531555, 139.74932176454527, 1, '/kouyou/3/16/90002.html', '見本庭園(東側)', '紅葉見頃')}
+${entry(90003, 35.8133, 139.1282, 3, '/kouyou/3/14/90003.html', '隣の県の渓谷', '色あせ始め')}
+${entry(90004, 35.6, 139.7, 4, '/kouyou/3/16/90004.html', '見本公園', '青葉')}
+${entry(90004, 35.6, 139.7, 4, '/kouyou/3/16/90004.html', '見本公園', '青葉')}
+${entry(90005, 0, 0, 1, '/kouyou/3/16/90005.html', '位置のない所', '紅葉見頃')}
+${entry(90006, 35.6, 139.7, 1, '/kouyou/3/16/90006.html', '状態のない所', '調査中')}
+</script></head><body></body></html>`;
+  assert.deepEqual(readMapSpots(page, 3, 16), [
+    { id: '90001', path: '/kouyou/3/16/90001.html', name: '見本山', status: 'fading', lon: 139.24321873237227, lat: 35.62501495544488 },
+    { id: '90002', path: '/kouyou/3/16/90002.html', name: '見本庭園(東側)', status: 'peak', lon: 139.74932176454527, lat: 35.70476433531555 },
+    { id: '90004', path: '/kouyou/3/16/90004.html', name: '見本公園', status: 'green', lon: 139.7, lat: 35.6 },
+  ]);
+  // The neighbour's place is its own listing's.
+  assert.deepEqual(readMapSpots(page, 3, 14).map((spot) => spot.id), ['90003']);
+  assert.deepEqual(readMapSpots('<html></html>', 3, 16), []);
+});
+
+test("the real pages' layouts: the photo's description first, a description with a state word in it, the popularity ranking", () => {
+  // The list: photo, name, town, state as a picture and a word, usual season, description, weekend weather.
+  assert.deepEqual(readEntry('見本公園 見本公園 見本市 紅葉見頃 紅葉見頃 例年の見頃：11月中旬～12月上旬 落葉後も一面が赤く… 今週末 12/05 ( 土 ) 晴'), {
+    name: '見本公園',
+    city: '見本市',
+    status: 'peak',
+    usual: '11月中旬～12月上旬',
+  });
+  assert.equal(readEntry('見本寺 見本寺 京都市山科区 紅葉見頃 紅葉見頃 例年の見頃：11月中旬 11月上旬頃から色づき始めます。').name, '見本寺');
+  // The best-now box: photo, name, town, state.
+  assert.deepEqual(readEntry('見本 庭園 見本 庭園 北区 紅葉見頃'), { name: '見本 庭園', city: '北区', status: 'peak', usual: '' });
+  // A town that begins with the name.
+  assert.deepEqual(readEntry('長瀞 長瀞 長瀞町 紅葉見頃 紅葉見頃'), { name: '長瀞', city: '長瀞町', status: 'peak', usual: '' });
+  // The popularity ranking: photo, rank, name, prefecture, state.
+  assert.equal(readEntry('見本橋 4位 見本橋 京都府 紅葉見頃 紅葉見頃').name, '見本橋');
+});
+
+test('places on the listing map are placed from it, with no page of their own and no address search', async () => {
+  const entry = (id, lat, lon, name, word) =>
+    `spot_entries.push({'id':${id},'lat':${lat},'lon':${lon},'rank':1,'popup':'<div class="map-point-kouyou-name"><a href="/kouyou/3/16/${id}.html">${name}</a></div><span class="map-point-kouyou-telop">紅葉見頃情報：${word}</span>'});`;
+  const map = `<script>${entry(34655, 35.625, 139.2432, '高尾山', '色あせ始め')}${entry(30125, 35.7325, 139.7484, '六義園', '紅葉見頃')}</script>`;
+  const pages = { ...tokyo, '/kouyou/3/16/': tokyo['/kouyou/3/16/'].replace('</head>', `${map}</head>`) };
+  const site = standIn({ pages, addresses: tokyoAddresses, coordinates: tokyoCoordinates });
+  const state = await site.reports().load({ lon: 139.3, lat: 35.65 });
+  assert.equal(state.spots.length, 3);
+  assert.deepEqual(
+    state.spots.filter((spot) => spot.id !== '32201').map((spot) => [spot.id, spot.name, spot.city, spot.lon, spot.lat]),
+    [
+      ['34655', '高尾山', '八王子市', 139.2432, 35.625],
+      ['30125', '六義園', '文京区', 139.7484, 35.7325],
+    ],
+  );
+  // Only the place missing from the map was looked up.
+  assert.deepEqual(site.asked.filter((url) => /\/\d+\.html$|search/.test(url)).map((url) => new URL(url).pathname), ['/kouyou/3/16/32201.html']);
+});
+
+test("a square whose middle is at sea is asked about near its corners, the nearest first", async () => {
+  assert.deepEqual(cellPoints(132.32, 34.27), [
+    [132.35, 34.25],
+    [132.31, 34.29],
+    [132.31, 34.21],
+    [132.39, 34.29],
+    [132.39, 34.21],
+  ]);
+  assert.deepEqual(cellPoints(132.38, 34.28).slice(1, 2), [[132.39, 34.29]]);
+  // Land only in the north-west corner of the square (宮島 lies like this).
+  const site = standIn({ pages: tokyo, addresses: tokyoAddresses, coordinates: tokyoCoordinates, land: (lon, lat) => lon < 139.22 && lat > 35.68 });
+  const state = await site.reports().load({ lon: 139.215, lat: 35.685 });
+  assert.equal(state.code, '13');
+  const asked = site.asked.filter((url) => url.includes('LonLatToAddress')).map((url) => new URL(url).search);
+  // The middle, then the corner nearest the place looked at, which is on land.
+  assert.deepEqual(asked, ['?lat=35.6500&lon=139.2500', '?lat=35.6900&lon=139.2100']);
+});
+
+test('a place whose page cannot be had for want of a network is asked about again next time, not a week later', async () => {
+  const site = standIn({ pages: tokyo, addresses: tokyoAddresses, coordinates: tokyoCoordinates });
+  const reports = site.reports();
+  // The listings are read, then the network goes.
+  let listings = 0;
+  const first = reports.load(
+    { lon: 139.2437, lat: 35.6312 },
+    {
+      onUpdate: (update) => {
+        if (update.spots.length) listings += 1;
+        if (listings === 1) site.state.offline = true;
+      },
+    },
+  );
+  await assert.rejects(first, /NetworkError/);
+  assert.equal(Object.values(site.saved().places).filter((place) => place.failed).length, 0, 'a place was marked as not found');
+  // An hour later, online again: the places are found.
+  site.state.offline = false;
+  site.tick(3600000);
+  const second = await reports.load({ lon: 139.2437, lat: 35.6312 });
+  assert.equal(second.placed, 2);
+  assert.equal(second.done, true);
+});
+
+test("a listing keeps only its own places, takes the heading's own time, and the ranking's prefecture is not a town", () => {
+  const html = `<html><head><title>京都府の紅葉見頃時期・天気情報 2026</title></head><body><h1>京都府の紅葉見頃時期・天気情報 2026</h1>
+<h2>京都府の紅葉見頃時期・天気情報 2026<time datetime="2026-12-01T15:00:00+09:00">01日15:00発表</time></h2>
+<ul><li><a href="/kouyou/6/29/90001.html"><img alt="見本橋">4位 見本橋 京都府 <img alt="紅葉見頃">紅葉見頃</a></li>
+<li><a href="/kouyou/6/30/90002.html"><img alt="隣の寺"><p>隣の寺<span>奈良市</span></p><img alt="落葉">落葉</a></li></ul></body></html>`;
+  const listing = readListing(html, { region: 6, prefecture: 29 });
+  assert.deepEqual(listing.spots.map((spot) => [spot.id, spot.name, spot.city]), [['90001', '見本橋', '']]);
+  assert.equal(listing.issued.time, Date.parse('2026-12-01T06:00:00Z'));
+  // Without saying which listing, both are read.
+  assert.equal(readListing(html).spots.length, 2);
 });

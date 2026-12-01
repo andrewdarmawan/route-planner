@@ -809,7 +809,7 @@ try {
       // Switched on: the prefecture in the middle of the map, its two pages, and each place looked up once.
       await driver.findElement(By.id('autumn-reports-toggle')).click();
       await state('on');
-      assert.deepEqual(since(), { listings: 2, places: 3, searches: 2, reverse: 1 });
+      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
       assert.equal(await data('autumnReportsPlaced'), '2');
       await driver.wait(async () => Number(await data('autumnReportsDrawn')) === 2, 15000, 'the reports never reached the map');
       assert.match(await driver.findElement(By.id('autumn-reports-note')).getText(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
@@ -834,7 +834,7 @@ try {
       await driver.findElement(By.id('file-input')).sendKeys(fixture);
       await state('on');
       await driver.wait(async () => Number(await data('autumnReportsDrawn')) === 2, 15000, 'the reports did not come back');
-      assert.deepEqual(since(), { listings: 2, places: 3, searches: 2, reverse: 1 }, 'tenki.jp was asked again for what was kept');
+      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 }, 'tenki.jp was asked again for what was kept');
       await driver.findElement(By.id('autumn-reports-toggle')).click();
       await state('off');
     } finally {

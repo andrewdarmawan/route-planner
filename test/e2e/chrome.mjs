@@ -632,10 +632,12 @@ try {
       assert.deepEqual(since(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read before the reports were switched on');
 
       // Switched on: the prefecture in the middle of the map is asked for, its
-      // two listing pages are read, and each place is looked up once.
+      // two listing pages are read. The place on tenki.jp's map needs nothing
+      // more; the two that are not have their own page read once, and the one
+      // with an address is looked up.
       await page.click('#autumn-reports-toggle');
       await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 30000 });
-      assert.deepEqual(since(), { listings: 2, places: 3, searches: 2, reverse: 1 });
+      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
       assert.equal(await data(page, 'autumnReportsPlaced'), '2');
       await until(async () => Number(await data(page, 'autumnReportsDrawn')) === 2, 'the reports never reached the map');
       assert.match(await page.locator('#autumn-reports-note').innerText(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
@@ -669,7 +671,7 @@ try {
       await page.click('#autumn-today');
       await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 10000 });
       await until(async () => Number(await data(page, 'autumnReportsDrawn')) === 2, 'the reports did not come back');
-      assert.deepEqual(since(), { listings: 2, places: 3, searches: 2, reverse: 1 });
+      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
 
       // The choice is kept, and so is what was read: a new visit asks tenki.jp nothing.
       await page.reload();
@@ -677,7 +679,7 @@ try {
       await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 20000 });
       assert.equal(await page.locator('#autumn-reports-toggle').isChecked(), true);
       assert.equal(await data(page, 'autumnReportsPlaced'), '2');
-      assert.deepEqual(since(), { listings: 2, places: 3, searches: 2, reverse: 1 });
+      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
 
       // Switched off, they leave the map and the credits.
       await page.click('#autumn-reports-toggle');
@@ -807,7 +809,7 @@ try {
       await until(async () => (await onMap())?.reports === 2, 'the reports never reached the map', 40000);
       await until(async () => /could not be found/.test((await autumn.locator('p[role=status]').last().textContent()) ?? ''), 'the reading never finished', 20000);
       assert.match(await autumn.locator('p[role=status]').last().textContent(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
-      assert.deepEqual(reportsSince(), { listings: 2, places: 3, searches: 2, reverse: 1 });
+      assert.deepEqual(reportsSince(), { listings: 2, places: 2, searches: 1, reverse: 1 });
       assert.match((await autumn.locator('.credit').allTextContents()).join(' '), /tenki\.jp（日本気象協会）[\s\S]*国土地理院 住所検索/);
       // The mouse over a place says what it reported. The place is under the open panel: close that first.
       {
@@ -907,7 +909,7 @@ try {
       }, 'the layers did not come back after a reload');
       // The reports too (the autumn day is today again), from what was kept: tenki.jp is asked nothing.
       await until(async () => (await onMap())?.reports === 2, 'the reports did not come back after a reload');
-      assert.deepEqual(reportsSince(), { listings: 2, places: 3, searches: 2, reverse: 1 });
+      assert.deepEqual(reportsSince(), { listings: 2, places: 2, searches: 1, reverse: 1 });
 
       // Switched off, they leave the map.
       await panel.getByLabel('Shops').uncheck();

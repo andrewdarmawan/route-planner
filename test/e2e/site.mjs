@@ -135,28 +135,48 @@ for (const spot of seasonsBuilt.spots) {
 }
 // Stand-ins for tenki.jp's autumn colour pages for Saitama, where the test
 // route is, and for the two lookups of the Geospatial Information Authority.
-// The pages are written to match what the real ones looked like on
-// 1 December 2026: a ranking and a list that link to each place, the state
-// as a picture and a word, 20 places a page. Three places: two with an
-// address the lookup knows (the first is put exactly on the route's start,
-// where a test can click it), and one without.
+// Made-up places, in the layout the real pages had on 1 December 2026 (as
+// the review of the change found them, live): in each link to a place the
+// photo's description comes first, then the name, the town and the state
+// as a picture and a word; 20 places a page; and on page 1 a script that
+// draws the listing's map, with tenki.jp's own position for each place.
+// Three places: 長瀞 on the map (exactly on the route's start, where a test
+// can click it), 三峯神社 not on the map but with an address the lookup
+// knows, and 中津峡 on neither. A place of the next prefecture is on the
+// map too, as on the real pages, and must not be taken for Saitama's.
 const reportPlaces = [
-  { id: 90001, name: '長瀞', city: '長瀞町', state: '紅葉見頃', usual: '11月上旬～11月下旬', address: '秩父郡長瀞町長瀞', at: [139.0855, 35.9917] },
-  { id: 90002, name: '三峯神社', city: '秩父市', state: '色あせ始め', usual: '10月下旬～11月上旬', address: '〒369-1902 秩父市三峰298-1', at: [139.16, 36.005] },
-  { id: 90003, name: '中津峡', city: '秩父市', state: '落葉', usual: '10月下旬', address: '', at: null },
+  { id: 90001, name: '長瀞', city: '長瀞町', state: '紅葉見頃', usual: '11月上旬～11月下旬', address: '秩父郡長瀞町長瀞', at: [139.0855, 35.9917], mapped: true },
+  { id: 90002, name: '三峯神社', city: '秩父市', state: '色あせ始め', usual: '10月下旬～11月上旬', address: '〒369-1902 秩父市三峰298-1', at: [139.16, 36.005], mapped: false },
+  { id: 90003, name: '中津峡', city: '秩父市', state: '落葉', usual: '10月下旬', address: '', at: null, mapped: false },
 ];
 /** The places of the stand-in pages, for the tests to compare with. */
 export const reportSpots = reportPlaces.map(({ id, name, state, at }) => ({ id: String(id), name, state, at }));
-const reportEntry = (place) => `<li><a href="/kouyou/3/14/${place.id}.html"><p>${place.name}<span>${place.city}</span></p>
-  <p><img src="/images/kouyou/state.png" alt="${place.state}">${place.state}</p><img src="/photo/${place.id}.jpg" alt="${place.name}">
-  <p>例年の見頃：${place.usual}</p><p>渓谷の両岸が色づきます…</p></a></li>`;
+const reportEntry = (place) => `<li><a href="/kouyou/3/14/${place.id}.html"><img src="/photo/${place.id}.jpg" alt="${place.name}">
+  <p class="name">${place.name}<span>${place.city}</span><img src="/images/kouyou/state.png" alt="${place.state}">${place.state}</p>
+  <p class="bloom-expectation">例年の見頃：${place.usual}</p><p>渓谷の両岸が色づき始めます…</p><p>今週末 12/05 ( 土 ) 晴</p></a></li>`;
+const mapEntry = (id, [lon, lat], path, name, state) =>
+  `spot_entries.push({'id':${id},'lat':${lat},'lon':${lon},'rank':1,'popup':'<div class="clearfix"><div class="map-point-kouyou-name"><a href="${path}">${name}</a></div><div class="map-point-kouyou-info"><span class="map-point-kouyou-telop">紅葉見頃情報：${state}</span><br><span class="map-point-kouyou-kind">紅葉の情報：モミジ</span></div></div>'});`;
+const reportMap = [
+  'var spot_entries = [];',
+  ...reportPlaces.filter((one) => one.mapped).map((one) => mapEntry(one.id, one.at, `/kouyou/3/14/${one.id}.html`, one.name, one.state)),
+  mapEntry(90009, [139.12, 35.95], '/kouyou/3/16/90009.html', '隣の都の渓谷', '紅葉見頃'),
+].join('\n');
 const reportListing = (places, page) => {
-  const day = String(new Date(Date.now() + 9 * 3600000).getUTCDate()).padStart(2, '0');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>埼玉県の紅葉見頃時期・天気情報 2026 - tenki.jp</title></head><body>
-<h1>埼玉県の紅葉見頃時期・天気情報 2026</h1><h2>埼玉県の紅葉見頃時期・天気情報 2026${day}日15:00発表</h2>
-<ul>${page === 1 ? `<li><a href="https://tenki.jp/kouyou/3/14/${reportPlaces[0].id}.html">${reportPlaces[0].name} <img alt="${reportPlaces[0].state}" src="s.png">${reportPlaces[0].state} ${reportPlaces[0].name}${reportPlaces[0].city}</a></li>` : ''}</ul>
-<ul>${places.map(reportEntry).join('')}</ul>
-<p>&lt;&lt; <a href="/kouyou/3/14/">1</a> <a href="/kouyou/3/14/page-2.html">2</a></p><h2>今日の天気(埼玉県) ${day}日19:00発表</h2></body></html>`;
+  const now = new Date(Date.now() + 9 * 3600000);
+  const day = String(now.getUTCDate()).padStart(2, '0');
+  const datetime = `${now.toISOString().slice(0, 10)}T15:00:00+09:00`;
+  const first = reportPlaces[0];
+  const second = reportPlaces[1];
+  return `<!doctype html><html><head><meta charset="utf-8"><title>埼玉県の紅葉見頃時期・天気情報 2026 - tenki.jp</title>${page === 1 ? `<script>${reportMap}</script>` : ''}</head><body>
+<h1>埼玉県の紅葉見頃時期・天気情報 2026</h1><h2>埼玉県の紅葉見頃時期・天気情報 2026<time datetime="${datetime}">${day}日15:00発表</time></h2>
+${
+  page === 1
+    ? `<ul class="popular"><li><a href="https://tenki.jp/kouyou/3/14/${first.id}.html"><img src="/photo/${first.id}.jpg" alt="${first.name}"><img alt="${first.state}" src="s.png">${first.state} ${first.name}<span class="pref">${first.city}</span></a></li></ul>
+<ol class="pc-kouyou-ranking-1"><li><a href="/kouyou/3/14/${second.id}.html"><img src="/photo/${second.id}.jpg" alt="${second.name}"> 2位 ${second.name} 埼玉県 <img alt="${second.state}" src="s.png">${second.state}</a></li></ol>`
+    : ''
+}
+<ul class="list">${places.map(reportEntry).join('')}</ul>
+<p>&lt;&lt; <a href="/kouyou/3/14/">1</a> <a href="/kouyou/3/14/page-2.html">2</a></p><h2>今日の天気(埼玉県) <time datetime="${now.toISOString().slice(0, 10)}T19:00:00+09:00">${day}日19:00発表</time></h2></body></html>`;
 };
 const reportPlacePage = (place) => `<!doctype html><html><head><meta charset="utf-8"><title>${place.name}の紅葉 - tenki.jp</title></head><body><h1>${place.name}</h1>
 <table><tr><th>現在の紅葉</th><td>${place.state}</td></tr><tr><th>住所</th><td>${place.address}</td></tr><tr><th>電車アクセス</th><td>駅から徒歩10分</td></tr></table></body></html>`;

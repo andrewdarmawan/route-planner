@@ -13,8 +13,8 @@ import {
   REPORT_PREFECTURES,
   REPORTS_SITE,
   REVERSE_GEOCODER_URL,
-  cellCentre,
   cellOf,
+  cellPoints,
   geocodeQuery,
   geocodeUrl,
   issuedTime,
@@ -22,6 +22,7 @@ import {
   readAddress,
   readGeocode,
   readListing,
+  readMapSpots,
   readPrefecture,
   reverseGeocodeUrl,
   spotUrl,
@@ -36,6 +37,8 @@ const STORE_FORMAT = 1;
 export const LISTING_FRESH_MS = 3 * 3600000;
 /** A place whose address could not be found is tried again after this long. */
 const RETRY_PLACE_MS = 7 * 24 * 3600000;
+/** A square found to be all sea is asked about again after this long. */
+const RETRY_SEA_MS = 7 * 24 * 3600000;
 /** The pause between two pages asked of tenki.jp, so the reading is no faster than a person clicking through. */
 export const PAGE_PAUSE_MS = 1000;
 
@@ -43,7 +46,8 @@ const DEFAULT_URLS = { reports: REPORTS_SITE, geocoder: GEOCODER_URL, reverseGeo
 
 /**
  * @param {object} options
- * @param {(url: string) => Promise<string>} options.fetchText asks for a page; throws when it cannot be had
+ * @param {(url: string) => Promise<string>} options.fetchText asks for a page; throws when it cannot be had,
+ *     with the answer's HTTP status as the error's `status` where there was an answer
  * @param {{get: () => Promise<object|null|undefined>, set: (value: object) => Promise<void>}} options.store
  * @param {{reports?: string, geocoder?: string, reverseGeocoder?: string}} [options.urls] stand-ins, for the tests
  * @param {() => number} [options.now]
@@ -104,14 +108,24 @@ export function createAutumnReports({ fetchText, store, urls = {}, now = Date.no
     return fetchText(url);
   }
 
-  /** The prefecture a place is in, as its national number, or null (the sea, or abroad). */
+  /**
+   * The prefecture a place is in, as its national number, or null (the sea, or abroad).
+   * Asked for the middle of the place's square, and where that is at sea
+   * (宮島, 寒霞渓 and other places by the coast), near the square's corners,
+   * nearest first. A prefecture is remembered for good; the sea for a week.
+   */
   async function prefectureAt(lon, lat) {
     const memory = await remembered();
     const cell = cellOf(lon, lat);
-    if (cell in memory.cells) return memory.cells[cell];
-    const [cellLon, cellLat] = cellCentre(lon, lat);
-    const code = readPrefecture(JSON.parse(await fetchText(reverseGeocodeUrl(at.reverseGeocoder, cellLon, cellLat))));
-    memory.cells[cell] = code;
+    const known = memory.cells[cell];
+    if (typeof known === 'string') return known;
+    if (Number.isFinite(known?.sea) && now() - known.sea < RETRY_SEA_MS) return null;
+    let code = null;
+    for (const [pointLon, pointLat] of cellPoints(lon, lat)) {
+      code = readPrefecture(JSON.parse(await fetchText(reverseGeocodeUrl(at.reverseGeocoder, pointLon, pointLat))));
+      if (code) break;
+    }
+    memory.cells[cell] = code ?? { sea: now() };
     await remember();
     return code;
   }
@@ -140,33 +154,57 @@ export function createAutumnReports({ fetchText, store, urls = {}, now = Date.no
   async function readListings(code) {
     const prefecture = REPORT_PREFECTURES.get(code);
     const spots = new Map();
+    /** Each place on the map of a listing's first page, where tenki.jp itself puts it. */
+    const mapped = new Map();
     let issued = null;
     for (const [region, number, expected] of prefecture.pages) {
       let pages = 1;
       for (let n = 1; n <= pages; n++) {
-        const listing = readListing(await page(listingUrl(at.reports, region, number, n)));
+        const html = await page(listingUrl(at.reports, region, number, n));
+        const listing = readListing(html, { region, prefecture: number });
         // A page that does not name the prefecture is not the page meant: the numbering has changed.
         if (!listing.title.includes(expected) && !listing.title.includes(prefecture.name)) throw new Error(`The page for ${prefecture.name} names another place`);
-        if (n === 1) pages = listing.pages;
-        issued ??= issuedTime(listing.issued, now());
-        for (const spot of listing.spots) if (!spots.has(spot.id)) spots.set(spot.id, spot);
+        if (n === 1) {
+          pages = listing.pages;
+          for (const spot of readMapSpots(html, region, number)) mapped.set(spot.id, spot);
+        }
+        issued ??= Number.isFinite(listing.issued?.time) ? listing.issued.time : issuedTime(listing.issued, now());
+        for (const spot of listing.spots) {
+          // The same place in a ranking on one page and in the list on another: keep the list's, which says more.
+          const earlier = spots.get(spot.id);
+          if (!earlier || (!earlier.usual && spot.usual)) spots.set(spot.id, spot);
+        }
       }
+    }
+    // The map gives each place's name and state as tenki.jp has them, and its
+    // position: a place found there needs no page of its own and no address search.
+    for (const [id, onMap] of mapped) {
+      const listed = spots.get(id);
+      spots.set(id, { id, path: onMap.path, name: onMap.name, status: onMap.status, city: listed?.city ?? '', usual: listed?.usual ?? '' });
+      kept.places[id] = { lon: onMap.lon, lat: onMap.lat };
     }
     kept.prefectures[code] = { read: now(), issued, spots: [...spots.values()] };
     await remember();
   }
 
-  /** Find where one place is: its page for the address, then the address search. */
+  /**
+   * Find where one place is that is not on the listing's map: its page for
+   * the address, then the address search. Only an answer counts against the
+   * place (no page, no address, no match), and is tried again a week later.
+   * No answer at all (the network, a busy server) stops the reading, and the
+   * place is asked about again at the next.
+   */
   async function place(code, spot) {
     const prefecture = REPORT_PREFECTURES.get(code);
     let found = null;
     let address = '';
     try {
       address = readAddress(await page(spotUrl(at.reports, spot.path)));
-      if (address) found = readGeocode(JSON.parse(await fetchText(geocodeUrl(at.geocoder, geocodeQuery(prefecture.name, address)))));
     } catch (error) {
-      console.warn(`Could not find where ${spot.name} is`, error);
+      if (error?.status !== 404 && error?.status !== 410) throw error;
+      console.warn(`tenki.jp has no page for ${spot.name}`, error);
     }
+    if (address) found = readGeocode(JSON.parse(await fetchText(geocodeUrl(at.geocoder, geocodeQuery(prefecture.name, address)))));
     kept.places[spot.id] = found ? { lon: found[0], lat: found[1], address } : { failed: now() };
     await remember();
   }

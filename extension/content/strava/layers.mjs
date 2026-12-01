@@ -770,7 +770,7 @@ export async function startLayers({ pmtiles }) {
   const reports = createAutumnReports({
     fetchText: async (url) => {
       const answer = await fetchLayer({ url });
-      if (answer.status !== 200) throw new Error(`${answer.status} for ${url}`);
+      if (answer.status !== 200) throw Object.assign(new Error(`${answer.status} for ${url}`), { status: answer.status });
       return new TextDecoder().decode(answer.data);
     },
     store: {
