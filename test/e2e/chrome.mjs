@@ -694,6 +694,13 @@ try {
       assert.equal(await strava.evaluate(() => window.mapClicks), 0, "Strava's page saw the Alt-click");
       await strava.keyboard.press('Escape');
       await panel.locator('.spot').waitFor({ state: 'hidden', timeout: 5000 });
+      // Option let go before the button: the whole press is still kept from Strava.
+      await strava.keyboard.down('Alt');
+      await strava.mouse.down();
+      await strava.keyboard.up('Alt');
+      await strava.mouse.up();
+      assert.equal(await strava.evaluate(() => window.mapClicks), 0, 'half of an Option-click reached the page');
+      await strava.keyboard.press('Escape');
       // A plain click is still Strava's.
       await strava.mouse.click(spot.x + 40, spot.y + 40);
       assert.ok((await strava.evaluate(() => window.mapClicks)) > 0, 'a plain click did not reach the page');

@@ -319,14 +319,16 @@
           const present = hitLayers.filter((id) => map.getLayer(id));
           if (overMap && present.length && x >= 0 && y >= 0 && x <= box.width && y <= box.height) {
             const reach = 5;
-            const [feature] = map.queryRenderedFeatures(
+            // A few, top first: some may be drawn see-through (seasons spots out
+            // of season when zoomed out), and the content script picks.
+            const features = map.queryRenderedFeatures(
               [
                 [x - reach, y - reach],
                 [x + reach, y + reach],
               ],
               { layers: present },
             );
-            if (feature) found = { layer: feature.layer.id, properties: { ...feature.properties } };
+            if (features.length) found = features.slice(0, 8).map((f) => ({ layer: f.layer.id, properties: { ...f.properties } }));
           }
         } catch {
           found = null;
@@ -334,7 +336,7 @@
         const key = found ? JSON.stringify(found) : '';
         if (!found && !lastHover) return;
         lastHover = key;
-        post({ op: 'hover', x: clientX, y: clientY, feature: found });
+        post({ op: 'hover', x: clientX, y: clientY, features: found });
       });
     },
     { passive: true, capture: true },
@@ -350,11 +352,17 @@
     const box = map.getContainer().getBoundingClientRect();
     return event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
   };
+  // Whether the press under way is kept from Strava. Decided when the button
+  // goes down, so a press and its release always go the same way even if Alt
+  // is pressed or let go in between: a release Strava never saw would leave
+  // its map dragging along with the mouse.
+  let keptPress = false;
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
     window.addEventListener(
       type,
       (event) => {
-        if (!altOnMap(event)) return;
+        if (type === 'pointerdown') keptPress = altOnMap(event);
+        if (!(keptPress || (type === 'contextmenu' && altOnMap(event)))) return;
         event.stopImmediatePropagation();
         event.preventDefault();
         if (type !== 'click') return;

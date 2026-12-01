@@ -837,10 +837,12 @@ export async function startLayers({ pmtiles }) {
         showHints();
         break;
       case 'hover':
-        if (message.feature && typeof message.feature === 'object') {
-          showTip({ x: Number(message.x) || 0, y: Number(message.y) || 0, feature: message.feature });
-        } else {
-          showTip({ feature: null });
+        {
+          // The top one that is really drawn: seasons spots out of season are see-through when zoomed out.
+          const list = Array.isArray(message.features) ? message.features : [];
+          const feature =
+            list.find((f) => f && typeof f === 'object' && (f.layer !== SEASONS_LAYER || (seasonData?.spots[f.properties?.index] && seasonSpotShown(f.properties, zoom ?? 0)))) ?? null;
+          showTip({ x: Number(message.x) || 0, y: Number(message.y) || 0, feature });
         }
         break;
       case 'tile': {
