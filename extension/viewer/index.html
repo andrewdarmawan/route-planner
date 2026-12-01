@@ -27,16 +27,31 @@
         <input id="traffic-toggle" type="checkbox" />
         <span>Traffic</span>
       </label>
+      <label class="toggle" title="Show the rain radar for Japan, with the past hour and the forecast for the next">
+        <input id="rain-toggle" type="checkbox" />
+        <span>Rain</span>
+      </label>
       <button id="show-file" type="button" hidden>Show in folder</button>
       <button id="open-in-strava" type="button" hidden title="Open this route in Strava's route builder. Strava keeps it only if you click Save there.">Open in Strava</button>
       <input id="file-input" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden />
     </div>
 
-    <aside id="legend" class="card" hidden aria-label="Traffic legend">
-      <h2>Vehicles a day</h2>
-      <ul id="legend-list"></ul>
-      <p id="traffic-zoom-hint" class="hint" hidden>Zoom in to see the roads.</p>
-      <p>Roads without colour were not counted. Those are mostly small local roads. Click a road for its numbers.</p>
+    <aside id="legend" class="card" hidden aria-label="Map layers">
+      <section id="legend-rain" hidden>
+        <h2>Rain <span id="rain-label"></span></h2>
+        <div class="rain-time">
+          <input id="rain-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Time of the rain picture" />
+          <button id="rain-latest" type="button" title="Go back to the newest picture">Latest</button>
+        </div>
+        <ul id="rain-scale" aria-label="Rain in millimetres an hour"></ul>
+        <p>Millimetres an hour. The past hour is as measured; later times are the weather agency's forecast.</p>
+      </section>
+      <section id="legend-traffic" hidden>
+        <h2>Vehicles a day</h2>
+        <ul id="legend-list"></ul>
+        <p id="traffic-zoom-hint" class="hint" hidden>Zoom in to see the roads.</p>
+        <p>Roads without colour were not counted. Those are mostly small local roads. Click a road for its numbers.</p>
+      </section>
     </aside>
 
     <section id="profile-panel" class="card" hidden aria-label="Elevation profile">

@@ -594,3 +594,81 @@ button.primary {
 .spot-popup .street-view:hover {
   text-decoration: underline;
 }
+
+/* Legend sections, one per layer that is switched on */
+
+#legend section + section:not([hidden]) {
+  margin-top: 10px;
+}
+
+#legend section:not([hidden]) ~ section:not([hidden]) {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+#legend h2 span {
+  float: right;
+  color: var(--text);
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rain-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.rain-time input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.rain-time button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.rain-time button:disabled {
+  opacity: 0.5;
+  cursor: default;
+  border-color: var(--border);
+}
+
+/* The weather agency's rain colours, as the pictures use them. */
+#legend #rain-scale {
+  display: flex;
+}
+
+#legend #rain-scale li {
+  flex: 1;
+  display: block;
+  padding: 0;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+#rain-scale i {
+  display: block;
+  height: 8px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+#rain-scale li:first-child i {
+  border-left: 1px solid var(--border);
+}
+
+#rain-scale li:last-child i {
+  border-right: 1px solid var(--border);
+}
+
+#rain-scale span {
+  display: block;
+  margin-top: 1px;
+}

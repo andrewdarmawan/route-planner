@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
+import { crc32, deflateSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,6 +37,58 @@ const shiftJisGpx = (() => {
 const page = await readFile(join(here, 'site', 'index.html'));
 // Made-up traffic tiles with the real ones' layer and property names.
 const trafficTiles = await readFile(join(root, 'test', 'fixtures', 'traffic-sample.pmtiles'));
+// A stand-in for the weather agency's rain pictures: a time list every five
+// minutes and a tile that is one disc, a different colour for each time.
+// Like the real site, it has pictures at even zoom levels only, and answers
+// for any other tile with "200 OK" and a blank picture. The forecast for 30
+// minutes ahead is slow to arrive, to test a picture that lands late.
+const png = (size, colour) => {
+  const [r, g, b] = colour ?? [0, 0, 0];
+  const rows = Buffer.alloc(size * (size * 4 + 1));
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const inside = colour !== null && Math.hypot(x - size / 2, y - size / 2) < size * 0.42;
+      rows.set(inside ? [r, g, b, 255] : [0, 0, 0, 0], y * (size * 4 + 1) + 1 + x * 4);
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+};
+const RAIN_COLOURS = [[160, 210, 255], [33, 140, 255], [0, 65, 255], [250, 245, 0], [255, 153, 0], [255, 40, 0]];
+const rainTiles = RAIN_COLOURS.map((colour) => png(256, colour));
+const blankRainTile = png(256, null);
+const SLOW_RAIN_MINUTES = 30;
+const SLOW_RAIN_MS = 1500;
+const jmaTime = (ms) => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 14);
+const FIVE_MINUTES = 5 * 60000;
+const rainNow = Math.floor(Date.now() / FIVE_MINUTES) * FIVE_MINUTES;
+const rainPast = Array.from({ length: 37 }, (_, i) => {
+  const time = jmaTime(rainNow - i * FIVE_MINUTES);
+  return { basetime: time, validtime: time, elements: ['hrpns', 'hrpns_nd'] };
+});
+const rainForecast = Array.from({ length: 12 }, (_, i) => ({
+  basetime: jmaTime(rainNow),
+  validtime: jmaTime(rainNow + (12 - i) * FIVE_MINUTES),
+  elements: ['hrpns', 'hrpns_nd'],
+}));
+const rainRequests = { lists: 0, tiles: 0, odd: 0, slow: 0 };
+
 const stravaPage = await readFile(join(here, 'site', 'strava.html'));
 const pageImport = await readFile(join(extensionDir, 'content', 'strava', 'page-import.js'), 'utf8');
 
@@ -82,6 +135,31 @@ const server = http.createServer((req, res) => {
       res.end(trafficTiles.subarray(start, end + 1));
     } else {
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'accept-ranges': 'bytes' }).end(trafficTiles);
+    }
+  } else if (url.pathname === '/jma/targetTimes_N1.json' || url.pathname === '/jma/targetTimes_N2.json') {
+    // No CORS headers here either.
+    rainRequests.lists++;
+    const list = url.pathname.endsWith('N1.json') ? rainPast : rainForecast;
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(list));
+  } else if (url.pathname.startsWith('/jma/')) {
+    const tile = /^\/jma\/(\d{14})\/none\/(\d{14})\/surf\/hrpns\/(\d+)\/\d+\/\d+\.png$/.exec(url.pathname);
+    rainRequests.tiles++;
+    if (!tile) {
+      res.writeHead(400).end('not a rain tile');
+    } else if (Number(tile[3]) % 2 === 1) {
+      rainRequests.odd++;
+      res.writeHead(200, { 'content-type': 'image/png' }).end(blankRainTile);
+    } else {
+      const minute = Number(tile[2].slice(10, 12));
+      const send = () => res.writeHead(200, { 'content-type': 'image/png' }).end(rainTiles[(minute / 5) % rainTiles.length]);
+      if (tile[2] === jmaTime(rainNow + SLOW_RAIN_MINUTES * 60000)) {
+        setTimeout(() => {
+          rainRequests.slow++;
+          send();
+        }, SLOW_RAIN_MS);
+      } else {
+        send();
+      }
     }
   } else if (url.pathname === '/notes.txt') {
     res.writeHead(200, {
@@ -365,6 +443,17 @@ try {
       await driver.sleep(700);
       assert.equal(await popups(), 0, 'a click on the map should only close the popup');
 
+      // A waypoint's name popup is clicked away the same way.
+      const waypoint = await centreOf('.marker-waypoint');
+      await driver.actions().move({ x: Math.round(waypoint[0]), y: Math.round(waypoint[1]) }).click().perform();
+      const named = await driver.wait(until.elementLocated(By.css('.maplibregl-popup')), 5000);
+      assert.equal(await named.getText(), 'Pass summit');
+      await driver.sleep(500);
+      assert.equal(await popups(), 0, 'a click on a waypoint opened the Street View popup');
+      await driver.actions().move({ x: Math.round(midX), y: Math.round(midY) }).click().perform();
+      await driver.sleep(700);
+      assert.equal((await driver.findElements(By.css('.maplibregl-popup'))).length, 0, 'a click away from a waypoint name left a popup');
+
       // A double-click zooms the map and leaves no popup behind.
       await driver.actions().move({ x: Math.round(midX), y: Math.round(midY) }).doubleClick().perform();
       await driver.sleep(1200);
@@ -436,6 +525,111 @@ try {
       assert.doesNotMatch(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /国土交通省/);
     } finally {
       await driver.executeScript("localStorage.removeItem('traffic-url'); localStorage.removeItem('traffic');");
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('the rain layer loads only when switched on, and steps through the past hour and the forecast', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    // Point the layer at the test website instead of the weather agency.
+    await driver.executeScript("localStorage.setItem('rain-url', arguments[0])", `${site}jma`);
+    await driver.navigate().refresh();
+    try {
+      await driver.findElement(By.id('file-input')).sendKeys(fixture);
+      await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+      const toggle = await driver.findElement(By.id('rain-toggle'));
+      const section = await driver.findElement(By.id('legend-rain'));
+      const label = await driver.findElement(By.id('rain-label'));
+      const slider = await driver.findElement(By.id('rain-slider'));
+      const latest = await driver.findElement(By.id('rain-latest'));
+      const data = (name) => driver.executeScript('return document.body.dataset[arguments[0]]', name);
+      assert.equal(await toggle.isSelected(), false, 'the layer starts switched off');
+      assert.equal(await section.isDisplayed(), false);
+      await driver.sleep(1000);
+      assert.deepEqual(rainRequests, { lists: 0, tiles: 0, odd: 0, slow: 0 }, 'the rain site was contacted before the layer was switched on');
+
+      const webgl = await driver.executeScript(
+        "return Boolean(document.createElement('canvas').getContext('webgl2'))",
+      );
+      if (webgl) await driver.wait(until.elementLocated(By.css('body[data-map="ready"]')), 15000);
+
+      await toggle.click();
+      await driver.wait(until.elementIsVisible(section), 5000);
+      assert.equal(await driver.findElement(By.id('legend-traffic')).isDisplayed(), false);
+      assert.equal((await driver.findElements(By.css('#rain-scale li'))).length, 8);
+
+      if (!webgl) {
+        console.log('        (this Firefox has no WebGL, so the rain pictures themselves were not checked; try HEADED=1)');
+      } else {
+        await driver.wait(until.elementLocated(By.css('body[data-rain="on"]')), 10000);
+        // The newest observed picture, out of the last hour and the next.
+        assert.equal(await data('rainFrame'), jmaTime(rainNow));
+        assert.match(await label.getText(), /^\d\d:\d\d · latest$/);
+        assert.equal(await slider.getAttribute('max'), '24');
+        assert.equal(await slider.getAttribute('value'), '12');
+        assert.equal(await latest.isEnabled(), false);
+        await driver.wait(async () => Number(await data('rainTiles')) > 0, 15000, 'no rain picture reached the map');
+        assert.match(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /気象庁/);
+        await driver.sleep(1000);
+        await screenshot('viewer-rain');
+
+        // The far end of the slider is the forecast an hour ahead.
+        const move = (value) =>
+          driver.executeScript(
+            "arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new Event('input', { bubbles: true }));",
+            slider,
+            String(value),
+          );
+        const before = Number(await data('rainTiles'));
+        await move(24);
+        await driver.wait(async () => (await data('rainFrame')) === jmaTime(rainNow + 60 * 60000), 5000);
+        assert.match(await label.getText(), /^\d\d:\d\d · 60 min later, forecast$/);
+        await driver.wait(async () => Number(await data('rainTiles')) > before, 15000, 'the forecast picture never loaded');
+        await move(0);
+        await driver.wait(async () => (await data('rainFrame')) === jmaTime(rainNow - 60 * 60000), 5000);
+        assert.match(await label.getText(), /^\d\d:\d\d · 60 min earlier$/);
+        await latest.click();
+        await driver.wait(async () => (await data('rainFrame')) === jmaTime(rainNow), 5000);
+        assert.match(await label.getText(), /latest$/);
+
+        // A picture that arrives late must not cover the one the slider has
+        // moved on to. The forecast for 30 minutes ahead is slow; ask for it,
+        // go straight back to the latest, and wait for the slow one to land.
+        const slowBefore = rainRequests.slow;
+        await move(12 + 6);
+        await driver.sleep(200);
+        await latest.click();
+        await driver.wait(async () => rainRequests.slow > slowBefore, 10000, 'the slow forecast picture was never asked for');
+        await driver.sleep(1500);
+        assert.equal(await data('rainFrame'), jmaTime(rainNow));
+        assert.equal(await data('rainTileFrame'), jmaTime(rainNow), 'a late picture of another time reached the map last');
+
+        // Zoomed out to a level the site has no pictures for, they are cut
+        // out of the level above, and the missing level is never asked for.
+        assert.equal(await data('rainTileZoom'), '10');
+        const zoomOut = await driver.findElement(By.css('.maplibregl-ctrl-zoom-out'));
+        for (let i = 0; i < 6 && Number(await data('rainTileZoom')) % 2 === 0; i++) {
+          await zoomOut.click();
+          await driver.sleep(1200);
+        }
+        assert.equal(Number(await data('rainTileZoom')) % 2, 1, 'zooming out never reached an odd zoom level');
+        assert.equal(rainRequests.odd, 0, 'a zoom level the site has no pictures for was asked for');
+        assert.equal(await data('rain'), 'on');
+        await screenshot('viewer-rain-wide');
+
+        // Switched on, it stays on for the next route.
+        await driver.navigate().refresh();
+        await driver.wait(until.elementLocated(By.css('body[data-rain="on"]')), 10000);
+        assert.equal(await driver.findElement(By.id('rain-toggle')).isSelected(), true);
+      }
+
+      await driver.findElement(By.id('rain-toggle')).click();
+      await driver.wait(until.elementLocated(By.css('body[data-rain="off"]')), 5000);
+      assert.equal(await driver.findElement(By.id('legend')).isDisplayed(), false);
+      assert.doesNotMatch(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /気象庁/);
+    } finally {
+      await driver.executeScript("localStorage.removeItem('rain-url'); localStorage.removeItem('rain');");
     }
     await closeTabAndReturn(siteHandle);
   });
