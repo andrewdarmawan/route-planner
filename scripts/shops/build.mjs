@@ -11,7 +11,7 @@
 // .github/workflows/shops-data.yml runs both once a month. To run it by
 // hand, with osmium-tool installed:
 //
-//   curl -fLO https://download.geofabrik.de/asia/japan-latest.osm.pbf
+//   curl -fLO https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf
 //   osmium tags-filter japan-latest.osm.pbf $(node scripts/shops/build.mjs filters) -o places.osm.pbf
 //   osmium export places.osm.pbf -f geojsonseq --add-unique-id=type_id -o places.geojsonseq
 //   node scripts/shops/build.mjs convert places.geojsonseq shops-japan.json
@@ -56,7 +56,7 @@ if (command === 'filters') {
   }
   const json = JSON.stringify(file);
   await writeFile(output, json);
-  console.log(`wrote ${output} (${(json.length / 1e6).toFixed(2)} MB)`);
+  console.log(`wrote ${output} (${(Buffer.byteLength(json) / 1e6).toFixed(2)} MB)`);
 } else {
   throw new Error('Usage: build.mjs filters | convert <in> <out>');
 }

@@ -33,7 +33,7 @@ const tagText = (tags, keys) =>
  * the first match wins, so "Lawson Store 100" comes before "Lawson".
  */
 export const SHOP_BRANDS = [
-  { id: 'seven', label: '7-Eleven', badge: '7', color: '#e8590c', pattern: /7\s*[-‐－]?\s*eleven|セブン\s*[-‐－ｰー]?\s*イレブン/i },
+  { id: 'seven', label: '7-Eleven', badge: '7', color: '#e8590c', pattern: /7\s*[-‐－−]?\s*eleven|セブン\s*[-‐－−ｰー]?\s*イレブン/i },
   { id: 'familymart', label: 'FamilyMart', badge: 'F', color: '#2b8a3e', pattern: /family\s*mart|ファミリーマート|ファミマ/i },
   { id: 'lawson100', label: 'Lawson Store 100', short: 'Lawson 100', badge: 'L', color: '#2f9e44', pattern: /lawson\s*store\s*100|ローソンストア\s*100/i },
   { id: 'lawson', label: 'Lawson', badge: 'L', color: '#1864ab', pattern: /lawson|ローソン/i },
@@ -66,6 +66,10 @@ export function shopBrand(tags) {
  * - `matches`: whether one object's tags really are this kind.
  * - `badge`, `color`, `ink`: how it is drawn when it has no brand badge.
  * - `rank`: where there is no room for every badge, lower numbers stay.
+ * - `merge` (optional): for a kind often mapped more than once, places of
+ *   this kind within `within` metres, or with the same name within
+ *   `sameName` metres, are kept once. Leave it out for kinds that really do
+ *   stand close together or share a name, such as toilets.
  */
 export const SHOP_CATEGORIES = [
   {
@@ -82,6 +86,7 @@ export const SHOP_CATEGORIES = [
     badge: '道',
     color: '#7a4a1c',
     rank: 0,
+    merge: { within: 500, sameName: 5000 },
   },
   {
     id: 'convenience',

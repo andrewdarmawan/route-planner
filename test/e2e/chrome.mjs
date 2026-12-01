@@ -333,6 +333,10 @@ try {
       assert.match(await popup.innerText(), /セブン-イレブン 秩父テスト店[\s\S]*7-Eleven[\s\S]*Open 24 hours/);
       assert.equal(await popup.locator('a').getAttribute('href'), 'https://www.openstreetmap.org/node/101');
       assert.equal(requests.shops, 1);
+      // Switching the layer off takes the shop's popup with it.
+      await page.click('#shops-toggle');
+      await page.waitForSelector('body[data-shops="off"]', { timeout: 5000 });
+      assert.equal(await page.locator('.spot-popup').count(), 0);
     } finally {
       await page.evaluate(() => {
         localStorage.removeItem('shops-url');

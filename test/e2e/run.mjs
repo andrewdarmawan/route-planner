@@ -549,6 +549,13 @@ try {
         assert.equal((await driver.findElements(By.css('.spot-popup a.street-view'))).length, 1);
         await screenshot('viewer-shops-popup');
 
+        // Switching the layer off takes the shop's popup with it.
+        await driver.findElement(By.id('shops-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-shops="off"]')), 5000);
+        assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 0, 'the shop popup stayed after the layer was switched off');
+        await driver.findElement(By.id('shops-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-shops="on"]')), 5000);
+
         // Switched on, it stays on for the next route, and off and on again does not download twice.
         await driver.navigate().refresh();
         await driver.wait(until.elementLocated(By.css('body[data-shops="on"]')), 10000);
