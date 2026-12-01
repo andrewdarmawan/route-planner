@@ -129,6 +129,7 @@ The Chrome version is the same code. `npm run build:chrome` copies `extension/` 
 
 - **The background script is a service worker**, which Chrome stops after about half a minute with nothing to do and starts again when a download finishes or the viewer asks for something. Everything it needs to remember is in storage, so nothing is lost when it stops.
 - **The OpenStreetMap `User-Agent` is set by a rule**, not by code that runs on each request. Chrome no longer lets ordinary extensions change requests as they leave, so the extension registers one `declarativeNetRequest` rule for tile requests from its own pages. The permission list has `declarativeNetRequestWithHostAccess` in place of `webRequest` and `webRequestBlocking`.
+- **It asks for `unlimitedStorage`.** Chrome otherwise caps an extension's storage at 10 MB, which two or three long recorded rides fill, and after that no further download would open.
 - **`data:` downloads usually cannot be read back**, as the table under [How a download reaches the viewer](#how-a-download-reaches-the-viewer) says. The viewer asks for the file instead of showing the part Chrome hands over. Downloads from links and from pages that build the file (the common cases) work as in Firefox.
 - **Icons are PNG files**, drawn from `extension/icons/icon.svg` by `npm run icons`.
 - **Google Chrome will show "Developer mode extensions" as a reminder** now and then. That is expected for an extension that is not from the Chrome Web Store.

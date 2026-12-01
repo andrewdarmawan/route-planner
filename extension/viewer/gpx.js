@@ -11,9 +11,14 @@ export function looksLikeGpx(text) {
   return typeof text === 'string' && /<gpx[\s>]/i.test(text.slice(0, 4096));
 }
 
-/** True when the text also ends the way a whole GPX file does. */
+/**
+ * True when the text also ends the way a whole GPX file does: with the
+ * closing tag, then at most blank space and comments.
+ */
 export function endsLikeGpx(text) {
-  return typeof text === 'string' && /<\/gpx\s*>\s*$/i.test(text.slice(-256));
+  if (typeof text !== 'string') return false;
+  const end = text.slice(-4096).replace(/(?:\s|<!--[\s\S]*?-->)+$/, '');
+  return /<\/gpx\s*>$/i.test(end);
 }
 
 /**

@@ -16,7 +16,10 @@ export const CHROME_ICONS = {
 export function chromeManifest(firefox) {
   const { browser_specific_settings: _firefoxOnly, ...manifest } = structuredClone(firefox);
 
-  // Chrome runs the background script as a service worker.
+  // Chrome runs the background script as a service worker, and takes one file.
+  if (firefox.background.scripts.length !== 1) {
+    throw new Error('The Chrome build needs exactly one background script');
+  }
   manifest.background = { service_worker: firefox.background.scripts[0], type: firefox.background.type };
 
   // Chrome has no blocking webRequest for ordinary extensions. The one use
@@ -25,6 +28,10 @@ export function chromeManifest(firefox) {
   manifest.permissions = [
     ...firefox.permissions.filter((p) => p !== 'webRequest' && p !== 'webRequestBlocking'),
     'declarativeNetRequestWithHostAccess',
+    // Chrome caps storage.local at 10 MB without this, which two or three
+    // recorded rides fill; after that no further download opens. Chrome
+    // shows no install warning for it.
+    'unlimitedStorage',
   ];
 
   manifest.icons = { ...CHROME_ICONS };

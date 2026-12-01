@@ -30,6 +30,8 @@ test('a file that breaks off is refused, however the browser reports it', async 
   const cut = text.slice(0, Math.floor(text.length / 3));
   assert.equal(endsLikeGpx(text), true);
   assert.equal(endsLikeGpx(`${text}\n\n`), true);
+  assert.equal(endsLikeGpx(`${text}\n<!-- made by a route planner -->\n${' '.repeat(500)}`), true);
+  assert.equal(endsLikeGpx(`${cut}<!-- </gpx> -->`), false);
   assert.equal(endsLikeGpx(cut), false);
 
   // Chrome keeps what it read before the break and adds a <parsererror> to it.

@@ -40,6 +40,8 @@ test('the Chrome manifest swaps blocking webRequest for a rule permission, and k
   assert.ok(!chrome.permissions.includes('webRequest'));
   assert.ok(!chrome.permissions.includes('webRequestBlocking'));
   assert.ok(chrome.permissions.includes('declarativeNetRequestWithHostAccess'));
+  // Saved routes outgrow Chrome's 10 MB storage.local cap otherwise.
+  assert.ok(chrome.permissions.includes('unlimitedStorage'));
   for (const permission of firefox.permissions) {
     if (!permission.startsWith('webRequest')) assert.ok(chrome.permissions.includes(permission), permission);
   }
