@@ -7,7 +7,7 @@
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 const copy = (value) => (value === undefined ? undefined : structuredClone(value));
 
-function storageArea({ quotaBytes = Infinity } = {}) {
+function storageArea({ quotaBytes = Infinity, onChange = () => {} } = {}) {
   const data = new Map();
   const size = () => [...data.values()].reduce((sum, v) => sum + JSON.stringify(v).length, 0);
   return {
@@ -32,6 +32,7 @@ function storageArea({ quotaBytes = Infinity } = {}) {
         for (const [k, v] of before) data.set(k, v);
         throw new Error('QuotaExceededError');
       }
+      onChange(Object.fromEntries(Object.entries(items).map(([k, v]) => [k, { oldValue: before.get(k), newValue: v }])));
     },
     async remove(keys) {
       await turn();
@@ -55,8 +56,16 @@ export const OWN_ORIGIN = 'moz-extension://0000-test';
 export function installFakeBrowser({ sessionQuotaBytes } = {}) {
   const downloads = new Map();
   const tabs = [];
+  const changed = event();
+  const notify = (area) => (changes) => {
+    for (const fn of changed.listeners) fn(changes, area);
+  };
   const fake = {
-    storage: { local: storageArea(), session: storageArea({ quotaBytes: sessionQuotaBytes }) },
+    storage: {
+      local: storageArea({ onChange: notify('local') }),
+      session: storageArea({ quotaBytes: sessionQuotaBytes, onChange: notify('session') }),
+      onChanged: changed,
+    },
     runtime: {
       id: EXTENSION_ID,
       getURL: (path) => `${OWN_ORIGIN}/${path}`,

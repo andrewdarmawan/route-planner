@@ -5,11 +5,16 @@ import { installFakeBrowser } from './helpers/fake-browser.mjs';
 
 // Room for two of the test captures below, not three.
 const fake = installFakeBrowser({ sessionQuotaBytes: 3000 });
-const { findCapture, rememberCapture } = await import('../../extension/lib/captures.js');
+const { clearCaptures, findCapture, rememberCapture } = await import('../../extension/lib/captures.js');
 
 const url = (n) => `blob:https://example.org/${n}`;
 const text = (n, length = 100) => `<gpx>${n}</gpx>`.padEnd(length, ' ');
-const stored = () => [...fake.session.keys()].map((key) => key.replace('blob-capture:', '')).sort();
+const PREFIX = 'blob-capture:';
+const stored = () =>
+  [...fake.session.keys()]
+    .filter((key) => key.startsWith(PREFIX))
+    .map((key) => key.slice(PREFIX.length))
+    .sort();
 const once = { attempts: 1 };
 
 beforeEach(() => fake.reset());
@@ -80,4 +85,34 @@ test('a capture too large to store is reported and leaves storage usable', async
   assert.deepEqual(stored(), []);
   await rememberCapture(url(2), text(2));
   assert.equal(await findCapture(url(2), once), text(2));
+});
+
+test('tidying up never reads the captured files themselves', async () => {
+  await rememberCapture(url(1), text(1));
+  await rememberCapture(url(2), text(2));
+  const read = [];
+  const realGet = fake.browser.storage.session.get;
+  fake.browser.storage.session.get = (keys) => {
+    read.push(keys);
+    return realGet(keys);
+  };
+  try {
+    await rememberCapture(url(3), text(3));
+    await rememberCapture(url(4), text(4));
+  } finally {
+    fake.browser.storage.session.get = realGet;
+  }
+  assert.deepEqual(read, ['blob-captures', 'blob-captures']);
+  assert.deepEqual(stored(), [url(2), url(3), url(4)]);
+});
+
+test('clearing forgets every capture', async () => {
+  await rememberCapture(url(1), text(1));
+  await rememberCapture(url(2), text(2));
+  await clearCaptures();
+  assert.equal(fake.session.size, 0);
+  assert.equal(await findCapture(url(1), once), null);
+
+  await rememberCapture(url(3), text(3));
+  assert.deepEqual(stored(), [url(3)]);
 });

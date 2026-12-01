@@ -11,6 +11,8 @@
 import { ext } from './store.js';
 
 const PREFIX = 'blob-capture:';
+/** The blob: URLs of the captures held, newest first. */
+const INDEX_KEY = 'blob-captures';
 const MAX_CAPTURES = 3;
 
 /**
@@ -27,28 +29,28 @@ function inTurn(task) {
   return run;
 }
 
-async function readAll() {
-  const all = await ext.storage.session.get(null);
-  return Object.entries(all)
-    .filter(([key]) => key.startsWith(PREFIX))
-    .map(([key, value]) => ({ key, at: value?.at ?? 0 }));
+// The list is kept on its own so that tidying up never has to read the
+// captured files themselves, which can be megabytes each.
+async function readIndex() {
+  const { [INDEX_KEY]: index = [] } = await ext.storage.session.get(INDEX_KEY);
+  return Array.isArray(index) ? index.filter((url) => typeof url === 'string') : [];
 }
+
+const keysOf = (urls) => urls.map((url) => PREFIX + url);
 
 /** Keep `text` for the blob: URL `url`, dropping the oldest captures beyond the cap. */
 export function rememberCapture(url, text) {
   return inTurn(async () => {
-    const now = Date.now();
-    const key = PREFIX + url;
-    const others = (await readAll()).filter((c) => c.key !== key).sort((a, b) => b.at - a.at);
+    const others = (await readIndex()).filter((other) => other !== url);
+    const keep = others.slice(0, MAX_CAPTURES - 1);
     const drop = others.slice(MAX_CAPTURES - 1);
-    if (drop.length) await ext.storage.session.remove(drop.map((c) => c.key));
+    if (drop.length) await ext.storage.session.remove(keysOf(drop));
     try {
-      await ext.storage.session.set({ [key]: { text, at: now } });
+      await ext.storage.session.set({ [PREFIX + url]: text, [INDEX_KEY]: [url, ...keep] });
     } catch {
       // Most likely the storage limit: make room and try once more.
-      const rest = others.slice(0, MAX_CAPTURES - 1).map((c) => c.key);
-      if (rest.length) await ext.storage.session.remove(rest);
-      await ext.storage.session.set({ [key]: { text, at: now } });
+      await ext.storage.session.remove([...keysOf(keep), INDEX_KEY]);
+      await ext.storage.session.set({ [PREFIX + url]: text, [INDEX_KEY]: [url] });
     }
   });
 }
@@ -64,9 +66,16 @@ export async function findCapture(url, { attempts = 15, waitMs = 200 } = {}) {
   // The page reads the blob asynchronously, so a small file can finish
   // downloading a moment before its contents arrive here.
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const { [key]: hit } = await ext.storage.session.get(key);
-    if (hit) return hit.text;
+    const { [key]: text } = await ext.storage.session.get(key);
+    if (typeof text === 'string') return text;
     if (attempt < attempts - 1) await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
   return null;
+}
+
+/** Forget every capture, as when automatic opening is switched off. */
+export function clearCaptures() {
+  return inTurn(async () => {
+    await ext.storage.session.remove([...keysOf(await readIndex()), INDEX_KEY]);
+  });
 }

@@ -1,6 +1,6 @@
 // Runs in the extension's isolated world on every site. It forwards GPX file
 // contents found by blob-hook.js to the background script, which keeps them
-// briefly in case a download of that blob: URL follows.
+// in case a download of that blob: URL follows.
 (() => {
   const EVENT = 'route-planner-gpx-blob';
   // Keep in step with MAX_CAPTURE_CHARS in lib/captures.js.
