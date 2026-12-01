@@ -13,10 +13,10 @@ export const SHOPS_MIN_ZOOM = 9;
 const SHOW_ALL_ZOOM = 14;
 
 const BADGE_PX = 22;
-const iconName = (icon) => `shop-${icon}`;
+export const iconName = (icon) => `shop-${icon}`;
 
 /** A round badge with a letter on it, as a picture for the map. */
-function drawBadge({ badge, color, ink }, ratio = 2) {
+export function drawBadge({ badge, color, ink }, ratio = 2) {
   const size = BADGE_PX * ratio;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -38,6 +38,24 @@ function drawBadge({ badge, color, ink }, ratio = 2) {
   ctx.textBaseline = 'middle';
   ctx.fillText(badge, middle, middle + ratio * 0.5);
   return { image: ctx.getImageData(0, 0, size, size), ratio };
+}
+
+/** The map layer that draws the badges. Strava's map pages use it too. */
+export function shopsLayer(id, source) {
+  return {
+    id,
+    type: 'symbol',
+    source,
+    minzoom: SHOPS_MIN_ZOOM,
+    layout: {
+      'icon-image': ['concat', 'shop-', ['get', 'icon']],
+      'icon-size': ['interpolate', ['linear'], ['zoom'], SHOPS_MIN_ZOOM, 0.7, 13, 1],
+      // Zoomed out, badges that would overlap give way: michi-no-eki first, then stores.
+      'icon-allow-overlap': ['step', ['zoom'], false, SHOW_ALL_ZOOM, true],
+      'icon-padding': 1,
+      'symbol-sort-key': ['get', 'rank'],
+    },
+  };
 }
 
 function legendRow({ badge, color, ink, label, note }) {
@@ -108,20 +126,7 @@ export function initShops(mapReady, { toast, onOff = () => {} }) {
       attribution: SHOPS_ATTRIBUTION,
     });
     // On top of the route, so a shop on the route is not hidden under it.
-    map.addLayer({
-      id: LAYER,
-      type: 'symbol',
-      source: SOURCE,
-      minzoom: SHOPS_MIN_ZOOM,
-      layout: {
-        'icon-image': ['concat', 'shop-', ['get', 'icon']],
-        'icon-size': ['interpolate', ['linear'], ['zoom'], SHOPS_MIN_ZOOM, 0.7, 13, 1],
-        // Zoomed out, badges that would overlap give way: michi-no-eki first, then stores.
-        'icon-allow-overlap': ['step', ['zoom'], false, SHOW_ALL_ZOOM, true],
-        'icon-padding': 1,
-        'symbol-sort-key': ['get', 'rank'],
-      },
-    });
+    map.addLayer(shopsLayer(LAYER, SOURCE));
     const date = shopsDataDate(shops.osm ?? shops.generated);
     dataNote.textContent = date ? `OpenStreetMap data from ${date}.` : 'From OpenStreetMap.';
     document.body.dataset.shopsCount = String(shops.features.length);

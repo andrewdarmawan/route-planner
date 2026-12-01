@@ -2,7 +2,7 @@
 
 Personal cycling route tools for Firefox and Chrome. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
-It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, mark convenience stores and michi-no-eki, and open Google Street View or Google Maps at any spot on the map. On Strava's route builder it adds a **Google Maps here** button. Planned next: sakura and autumn colour layers, and the same layers inside Strava's route builder.
+It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, mark convenience stores and michi-no-eki, show where cherry blossom and autumn leaves are at their best, and open Google Street View or Google Maps at any spot on the map. On Strava's route builder and other map pages it puts the same traffic, rain, shops and seasons layers on Strava's own map, and adds a **Google Maps here** button.
 
 ## Try it
 
@@ -138,6 +138,23 @@ Click anywhere on the map and a small popup offers **Street View here**. It open
 
 Google does not allow Street View images to be drawn on a map that is not Google's, so the viewer only links to them. The link uses Google's documented [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started#street-view-action) format and needs no key.
 
+## Layers on Strava's map
+
+On Strava's map pages (the route builder at `https://www.strava.com/maps/create`, and the other pages under `/maps`), a **Layers** button sits in the map's top right corner. It opens a small panel with the viewer's four layers, drawn straight onto Strava's map while you plan:
+
+- **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. Hover over a road to see its name and count.
+- **Rain radar**: JMA's rain for the past hour and the next hour's forecast, with a time slider and **Now** to jump back to the newest picture. It refreshes every 2½ minutes while on.
+- **Shops**: convenience stores (a letter per chain) and michi-no-eki. Hover over a badge to see its name and opening hours.
+- **Blossom and autumn leaves**: cherry, ginkgo and maple spots coloured by how they look on the chosen day (today unless you pick another), with how many of each are at their best. Hover over a dot for its name, stage and usual dates.
+
+The panel remembers which layers were on, and whether it was open, for the next visit. Clicks on the map stay Strava's, so placing route points works as before; the layers only answer the mouse hovering.
+
+**Street View from Strava's map**: hold **Option** (Alt on Windows and Linux) and click a spot on the map. Strava never sees that click, so no route point is added; instead a small box offers **Street View here** and **Google Maps here** for that spot, each opening Google Maps in a new tab. Escape or any other click closes it. This works with or without any layer on, as long as the **Layers** button is there.
+
+How it works: Strava's map pages carry a see-through MapLibre map on top of Strava's own map, kept in step with it, which the page offers to add-ons as `window.strava.maps.getMap()`. The layers go on that map, so they sit on top of Strava's map and route; the rain is see-through for that reason. Strava's page only moves that map once the zoom has changed, and a step behind on each zoom, so the extension sets its zoom from Strava's own map scale instead and the layers line up from the start. The layers' data is fetched by the extension's background script, not by Strava's page (see [Privacy](#privacy)).
+
+This was checked on Strava's real route builder on 2026-12-01, signed out, in Firefox 161 and in Chromium: all four layers drew on the right roads, shops and spots, followed zooming and panning, and the hover notes worked. **Not yet checked: the signed-in pages**, so say if the panel is in the way of something there. If Strava stops offering the add-on map, the **Layers** button simply does not appear. `extension/content/strava/layers.mjs` is the panel and the data, and `extension/content/strava/layers-page.js` the part that talks to Strava's map.
+
 ## Google Maps here
 
 Google's map cannot be used as a base map in Strava's route builder or in the viewer: Google only allows its map through its own pages and API. So the extension offers the next best thing, a quick way to flip to Google Maps at the same place, to check shops, opening hours and photos, and flip back.
@@ -165,6 +182,7 @@ This was checked on Strava's real pages on 2026-12-01, signed out, in Chromium: 
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
 - Nothing is sent to Google unless you follow a **Street View here** or **Google Maps here** link or click the **Google Maps here** button on Strava, which open Google Maps at that spot.
 - On Strava's map pages the extension adds its button and reads two things, only when the button is clicked: the end of the page address, and the addresses of the map tiles the page loaded last, without the part after `?`. They go to the extension's background script to work out the place, and nowhere else. It reads nothing from your Strava account or routes. Before moving the Google Maps tab it opened, the extension looks at that one tab's address, to leave it alone if it no longer shows Google Maps.
+- On Strava's map pages, the layers' data (traffic tiles, rain pictures, the shops file) is fetched by the extension's background script, from the same three hosts as in the viewer and nowhere else, with no cookies and no `Referer`. Strava's page never contacts those hosts, and they are not told about Strava. Nothing is fetched while all layers are off. The extension reads only the map's position from Strava's page, to keep the layers in step.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
 - The first time the shops layer is switched on, the viewer downloads one file for all of Japan from `raw.githubusercontent.com` (this repository's `data` branch). GitHub sees that request, but nothing in it says which area you are looking at.
 - The first time the seasons layer is switched on, the viewer downloads two files for all of Japan from the same place. Again nothing in the request says which area you are looking at, or which day. The weather agency and the elevation tiles are only read by the jobs that build those files, never by the viewer.
@@ -239,6 +257,8 @@ The seasons layer reads two files, whose addresses are in `extension/viewer/seas
 
 The rain layer has the same kind of override: `localStorage.setItem('rain-url', 'https://…')` replaces `https://www.jma.go.jp/bosai/jmatile/data/nowc`. The end-to-end test uses it to stand in for JMA with its own time lists and tiles.
 
+On Strava's pages the layers read their addresses from the extension's storage instead: `stravaLayerUrls` in `storage.local`, as `{traffic, rain, shops, seasonsSpots, seasonsDates}`. The Chrome end-to-end test sets it to its own stand-ins.
+
 ### Layout
 
 ```
@@ -246,7 +266,8 @@ extension/
   manifest.json
   background.js          watches downloads and opens the viewer
   content/               the page scripts that notice GPX blobs
-  content/strava/        scripts on Strava's map pages: loading a route into its upload, the "Google Maps here" button
+  content/strava/        scripts on Strava's map pages: loading a route into its upload, the "Google Maps here" button, the layers
+  lib/strava-layers.js   the layers on Strava's map: tile addresses, and fetching their data (background)
   lib/strava.js          "Open in Strava": hands a saved route to the route builder tab (background only)
   lib/google-maps.js     Google Maps links, and working out where a map page is looking
   lib/google-maps-tab.js "Google Maps here" on Strava: opens and moves the one Google Maps tab (background only)

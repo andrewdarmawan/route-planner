@@ -30,6 +30,72 @@ const OFF_SEASON_ZOOM = 8;
 /** Today's date in Japan, as "2027-03-24". */
 export const todayInJapan = (now = Date.now()) => formatDay(now + 9 * 3600000);
 
+/**
+ * The two data files, read, with each spot's usual dates worked out once
+ * (they do not depend on the day shown). Strava's map pages use it too.
+ */
+export function readSeasonData(spotsFile, datesFile) {
+  const read = readSeasonSpots(spotsFile);
+  const dates = readSeasonDates(datesFile);
+  return {
+    osm: read.osm ?? read.generated,
+    dates,
+    spots: read.spots.map((spot) => ({ spot, estimate: spotDates(spot, dates.kinds[spot.kind]) })),
+  };
+}
+
+/**
+ * The spots as they look on one day, as map features, and how many of each
+ * kind are at their best. Strava's map pages use it too.
+ * @param {{spot: object, estimate: object|null}[]} spots
+ * @param {number} time the day, as a time
+ */
+export function seasonFeatures(spots, time) {
+  const best = Object.fromEntries(SEASON_KINDS.map((kind) => [kind.id, 0]));
+  const features = spots.map(({ spot, estimate }, index) => {
+    const stage = spotOn(spot.kind, estimate, time)?.stage ?? 'off';
+    if (stage === 'peak') best[spot.kind] += 1;
+    return {
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [spot.lon, spot.lat] },
+      properties: {
+        index,
+        stage,
+        color: stageColor(spot.kind, stage),
+        ring: SEASON_KINDS.find((kind) => kind.id === spot.kind).color,
+        // A place only known by its name is drawn a little smaller than mapped trees.
+        size: SEASON_STAGES[stage].size * (spot.source === 'place' ? 0.8 : 1),
+        // The best on top.
+        order: -SEASON_STAGES[stage].rank,
+      },
+    };
+  });
+  return { collection: { type: 'FeatureCollection', features }, best };
+}
+
+/** The map layer that draws the dots. Strava's map pages use it too. */
+export function seasonsLayer(id, source) {
+  const off = ['==', ['get', 'stage'], 'off'];
+  const fade = (seen, hidden) => ['interpolate', ['linear'], ['zoom'], OFF_SEASON_ZOOM - 1, ['case', off, hidden, seen], OFF_SEASON_ZOOM, ['case', off, 0.75, seen]];
+  return {
+    id,
+    type: 'circle',
+    source,
+    layout: { 'circle-sort-key': ['get', 'order'] },
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, ['*', ['get', 'size'], 0.35], 9, ['*', ['get', 'size'], 0.8], 13, ['*', ['get', 'size'], 1.25]],
+      'circle-color': ['get', 'color'],
+      'circle-opacity': fade(0.95, 0),
+      'circle-stroke-color': ['get', 'ring'],
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, 0.5, 9, 1.2, 13, 1.6],
+      'circle-stroke-opacity': fade(1, 0),
+    },
+  };
+}
+
+/** Spots out of season are not drawn far out, so are not offered there. */
+export const seasonSpotShown = (properties, zoom) => properties?.stage !== 'off' || zoom >= OFF_SEASON_ZOOM - 0.5;
+
 /** What the popup says about a clicked spot. */
 export function seasonPopupContent(spot) {
   const box = element('div', 'road-popup season-popup');
@@ -124,65 +190,25 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
       return response.json();
     };
     const [spotsFile, datesFile] = await Promise.all([get(spotsUrl, 'spots'), get(datesUrl, 'dates')]);
-    const read = readSeasonSpots(spotsFile);
-    const readDates = readSeasonDates(datesFile);
-    return {
-      osm: read.osm ?? read.generated,
-      dates: readDates,
-      // A spot's usual dates do not depend on the day shown: worked out once.
-      spots: read.spots.map((spot) => ({ spot, estimate: spotDates(spot, readDates.kinds[spot.kind]) })),
-    };
+    return readSeasonData(spotsFile, datesFile);
   }
 
   /** The spots as they look on the day shown, as map features. */
   function features() {
     const time = day();
-    const best = Object.fromEntries(SEASON_KINDS.map((kind) => [kind.id, 0]));
-    const out = spots.map(({ spot, estimate }, index) => {
-      const stage = spotOn(spot.kind, estimate, time)?.stage ?? 'off';
-      if (stage === 'peak') best[spot.kind] += 1;
-      return {
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: [spot.lon, spot.lat] },
-        properties: {
-          index,
-          stage,
-          color: stageColor(spot.kind, stage),
-          ring: SEASON_KINDS.find((kind) => kind.id === spot.kind).color,
-          // A place only known by its name is drawn a little smaller than mapped trees.
-          size: SEASON_STAGES[stage].size * (spot.source === 'place' ? 0.8 : 1),
-          // The best on top.
-          order: -SEASON_STAGES[stage].rank,
-        },
-      };
-    });
+    const { collection, best } = seasonFeatures(spots, time);
     for (const kind of SEASON_KINDS) {
       counts[kind.id].textContent = best[kind.id] > 0 ? `${best[kind.id].toLocaleString('en-US')} at their best` : 'none at their best';
     }
     document.body.dataset.seasonsBest = SEASON_KINDS.map((kind) => best[kind.id]).join(',');
     document.body.dataset.seasonsDay = formatDay(time);
-    return { type: 'FeatureCollection', features: out };
+    return collection;
   }
 
   function addToMap(map) {
-    const off = ['==', ['get', 'stage'], 'off'];
-    const fade = (seen, hidden) => ['interpolate', ['linear'], ['zoom'], OFF_SEASON_ZOOM - 1, ['case', off, hidden, seen], OFF_SEASON_ZOOM, ['case', off, 0.75, seen]];
     map.addSource(SOURCE, { type: 'geojson', data: features(), attribution: SEASONS_ATTRIBUTION });
     // On top of the route, so a spot on the route is not hidden under it.
-    map.addLayer({
-      id: LAYER,
-      type: 'circle',
-      source: SOURCE,
-      layout: { 'circle-sort-key': ['get', 'order'] },
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, ['*', ['get', 'size'], 0.35], 9, ['*', ['get', 'size'], 0.8], 13, ['*', ['get', 'size'], 1.25]],
-        'circle-color': ['get', 'color'],
-        'circle-opacity': fade(0.95, 0),
-        'circle-stroke-color': ['get', 'ring'],
-        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, 0.5, 9, 1.2, 13, 1.6],
-        'circle-stroke-opacity': fade(1, 0),
-      },
-    });
+    map.addLayer(seasonsLayer(LAYER, SOURCE));
     const date = shopsDataDate(loadedOsm);
     dataNote.textContent = date ? `Trees from OpenStreetMap, ${date}.` : 'Trees from OpenStreetMap.';
     document.body.dataset.seasonsCount = String(spots.length);
@@ -274,7 +300,7 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
         { layers: [LAYER] },
       );
       // Spots out of season are not shown when zoomed far out, so cannot be clicked there.
-      const feature = found.find((one) => one.properties.stage !== 'off' || map.getZoom() >= OFF_SEASON_ZOOM - 0.5);
+      const feature = found.find((one) => seasonSpotShown(one.properties, map.getZoom()));
       const entry = feature && spots[feature.properties.index];
       if (!entry) return null;
       const time = day();
