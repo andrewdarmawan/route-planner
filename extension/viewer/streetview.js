@@ -22,6 +22,6 @@ export function streetViewUrl({ lat, lon, heading = null }) {
     viewpoint: `${lat.toFixed(6)},${wrapped.toFixed(6)}`,
   });
   if (Number.isFinite(heading)) params.set('heading', String(Math.round(((heading % 360) + 360) % 360) % 360));
-  // Google's examples write the comma in `viewpoint` as it is.
-  return `https://www.google.com/maps/@?${params.toString().replace('%2C', ',')}`;
+  // The comma in `viewpoint` goes out as %2C, as Google's documentation asks.
+  return `https://www.google.com/maps/@?${params}`;
 }

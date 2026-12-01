@@ -77,6 +77,56 @@ export function headingAt(points, index) {
   return bearing(points[a], points[b]);
 }
 
+/**
+ * The spot on an analysed route nearest to a position, measured to the
+ * route's line and not only to its points.
+ *
+ * @param {Array<{lat: number, lon: number, line: number}>} points
+ * @param {{lat: number, lon: number}} position
+ * @returns {{lat: number, lon: number, index: number, heading: number|null}|null}
+ *     the spot, the index of the route point nearest to it, and the compass
+ *     direction the route runs there
+ */
+export function nearestOnRoute(points, position) {
+  if (!points || points.length === 0) return null;
+  // Near enough to flat over the size of a route: scale longitude by latitude.
+  const scale = Math.cos(position.lat * RAD);
+  const px = position.lon * scale;
+  const py = position.lat;
+
+  let best = null;
+  const consider = (a, b, i) => {
+    const ax = a.lon * scale;
+    const bx = b.lon * scale;
+    const dx = bx - ax;
+    const dy = b.lat - a.lat;
+    const length2 = dx * dx + dy * dy;
+    const t = length2 > 0 ? Math.min(1, Math.max(0, ((px - ax) * dx + (py - a.lat) * dy) / length2)) : 0;
+    const x = ax + dx * t;
+    const y = a.lat + dy * t;
+    const distance2 = (px - x) ** 2 + (py - y) ** 2;
+    if (best && distance2 >= best.distance2) return;
+    best = { distance2, a: i, b: i + (a === b ? 0 : 1), t, moving: length2 > 0 };
+  };
+
+  for (let i = 0; i < points.length - 1; i++) {
+    if (points[i].line === points[i + 1].line) consider(points[i], points[i + 1], i);
+  }
+  // A line with a single point has no segment to find.
+  if (!best) points.forEach((p, i) => consider(p, p, i));
+
+  const a = points[best.a];
+  const b = points[best.b];
+  const index = best.t < 0.5 ? best.a : best.b;
+  return {
+    lat: a.lat + (b.lat - a.lat) * best.t,
+    lon: a.lon + (b.lon - a.lon) * best.t,
+    index,
+    // Along the segment it is on; at a repeated point, from its neighbours.
+    heading: best.moving ? bearing(a, b) : headingAt(points, index),
+  };
+}
+
 function children(node, name) {
   const out = [];
   for (let c = node.firstChild; c; c = c.nextSibling) {

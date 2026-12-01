@@ -110,6 +110,9 @@ function roadPopupContent(road) {
 
 // -------------------------------------------------------------- Street View
 
+/** How long a click waits before it counts as a single click. */
+const DOUBLE_CLICK_MS = 250;
+
 function streetViewLink(lngLat, heading) {
   const url = streetViewUrl({ lat: lngLat.lat, lon: lngLat.lng, heading });
   if (!url) return null;
@@ -181,23 +184,40 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
     );
   };
 
-  // A click on the map itself (not on a marker, which has its own popup)
-  // opens a small popup for that spot.
+  // A single click on the map opens a small popup for that spot.
   mapReady.then((map) => {
-    map.on('click', (event) => {
-      if (event.originalEvent?.target !== map.getCanvas()) return;
+    let waiting = null;
+
+    function openPopup(lngLat, feature, heading) {
       const box = element('div', 'spot-popup');
-      const [feature] = roadsAt(map, event.point);
       if (feature) box.append(roadPopupContent(describeRoad(feature.properties)));
-      const link = streetViewLink(event.lngLat, routeHeadingAt(event));
+      const link = streetViewLink(lngLat, heading);
       if (link) box.append(link);
       if (!box.childElementCount) return;
       popup?.remove();
-      popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' })
-        .setLngLat(event.lngLat)
-        .setDOMContent(box)
-        .addTo(map);
+      popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' }).setLngLat(lngLat).setDOMContent(box).addTo(map);
+    }
+
+    map.on('click', (event) => {
+      clearTimeout(waiting);
+      const dom = event.originalEvent;
+      // The second click of a double-click, which zooms the map.
+      if (dom?.detail > 1) return;
+      // Waypoints have a popup of their own.
+      if (dom?.target?.closest?.('.marker-waypoint')) return;
+      // With a popup open, a click on the map only closes it. The popup
+      // does that itself; opening another here would make it impossible to
+      // click a popup away.
+      if (popup?.isOpen()) return;
+
+      // Looked up now, while the map is as it was when clicked.
+      const [feature] = roadsAt(map, event.point);
+      const heading = routeHeadingAt(event);
+      const { lngLat } = event;
+      // Wait to see whether this turns out to be a double-click.
+      waiting = setTimeout(() => openPopup(lngLat, feature, heading), DOUBLE_CLICK_MS);
     });
+    map.on('dblclick', () => clearTimeout(waiting));
   });
 
   /** Listen to the map for the traffic layer. Done once, the first time it is switched on. */

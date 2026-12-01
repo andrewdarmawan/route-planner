@@ -344,21 +344,45 @@ try {
         return { lat, lon, heading: url.searchParams.get('heading') };
       };
 
+      const popups = async () => (await driver.findElements(By.css('.spot-popup'))).length;
+      const centreOf = (selector) =>
+        driver.executeScript(
+          `const r = document.querySelector(arguments[0]).getBoundingClientRect();
+           return [r.left + r.width / 2, r.top + r.height / 2];`,
+          selector,
+        );
+
       // The middle of the window is inside the loop, away from the route.
       const size = await driver.executeScript('return [window.innerWidth, window.innerHeight]');
-      const middle = await clickAt(size[0] / 2, size[1] / 2);
+      const [midX, midY] = [size[0] / 2, size[1] / 2];
+      const middle = await clickAt(midX, midY);
       assert.ok(middle.lat > 35.94 && middle.lat < 36.05, `latitude ${middle.lat}`);
       assert.ok(middle.lon > 139.08 && middle.lon < 139.23, `longitude ${middle.lon}`);
       assert.equal(middle.heading, null, 'no direction away from the route');
 
+      // With a popup open, a click on the map closes it and opens no other.
+      await driver.actions().move({ x: Math.round(midX + 60), y: Math.round(midY) }).click().perform();
+      await driver.sleep(700);
+      assert.equal(await popups(), 0, 'a click on the map should only close the popup');
+
+      // A double-click zooms the map and leaves no popup behind.
+      await driver.actions().move({ x: Math.round(midX), y: Math.round(midY) }).doubleClick().perform();
+      await driver.sleep(1200);
+      assert.equal(await popups(), 0, 'a double-click left a popup open');
+
       // A distance marker sits on the route and lets clicks through.
-      const marker = await driver.executeScript(`
-        const r = document.querySelector('.marker-km').getBoundingClientRect();
-        return [r.left + r.width / 2, r.top + r.height / 2];
-      `);
+      const marker = await centreOf('.marker-km');
       const onRoute = await clickAt(marker[0], marker[1]);
       assert.match(onRoute.heading ?? '', /^\d{1,3}$/, 'the link faces along the route');
-      assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 1, 'the earlier popup closed');
+      assert.equal(await popups(), 1);
+
+      // The start dot is a marker too, and Street View at the start is a likely wish.
+      await driver.actions().move({ x: Math.round(midX), y: Math.round(midY) }).click().perform();
+      await driver.sleep(700);
+      assert.equal(await popups(), 0);
+      const start = await centreOf('.marker-start');
+      const atStart = await clickAt(start[0], start[1]);
+      assert.match(atStart.heading ?? '', /^\d{1,3}$/, 'the start faces along the route');
       await screenshot('viewer-street-view');
     }
     await closeTabAndReturn(siteHandle);
