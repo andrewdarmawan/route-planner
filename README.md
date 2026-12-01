@@ -65,7 +65,7 @@ The data is Japan's Road Traffic Census of 2021 (令和3年度 全国道路・�
 
 ## Street View
 
-Click anywhere on the map and a small popup offers **Street View here**. It opens Google Maps' Street View at that spot in a new tab. When the spot is on the route, the view faces the way the route runs. If Google has no imagery there, Google Maps opens on the map at that spot instead.
+Click anywhere on the map and a small popup offers **Street View here**. It opens Google Maps' Street View at that spot in a new tab. When the spot is on the route, the view faces the way the route runs. Google shows the panorama nearest to that spot, so a click a little off a road still lands on it.
 
 Google does not allow Street View images to be drawn on a map that is not Google's, so the viewer only links to them. The link uses Google's documented [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started#street-view-action) format and needs no key.
 
