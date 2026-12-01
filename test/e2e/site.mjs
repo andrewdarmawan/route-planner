@@ -146,6 +146,7 @@ const seasonsDates = JSON.stringify({
 });
 
 export const stravaPage = await readFile(join(here, 'site', 'strava.html'));
+export const stravaMapPage = await readFile(join(here, 'site', 'strava-map.html'));
 export const pageImport = await readFile(join(extensionDir, 'content', 'strava', 'page-import.js'), 'utf8');
 
 // ------------------------------------------------------------ test website

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Strava map stand-in</title>
+    <style>
+      body { margin: 0; }
+      #map { position: fixed; left: 300px; top: 60px; width: 900px; height: 600px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Stands in for one of Strava's map pages in the end-to-end test: the
+      see-through MapLibre map Strava keeps on top of its own map for add-ons,
+      offered as window.strava.maps.getMap(), as the real page offers it. There
+      is no Strava map engine underneath, so the layers follow the position in
+      the page address, as they do when the engine cannot be found.
+    -->
+    <div id="map"></div>
+    <script type="module">
+      import * as maplibregl from '/__route-planner-test/maplibre-gl.mjs';
+      maplibregl.setWorkerUrl(new URL('/__route-planner-test/maplibre-gl-worker.mjs', location.href).href);
+      const map = new maplibregl.Map({
+        container: 'map',
+        style: { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': 'rgba(0, 0, 0, 0)' } }] },
+        center: [-122.4194, 37.7749],
+        zoom: 11,
+        interactive: false,
+        attributionControl: false,
+      });
+      map.on('load', () => {
+        window.mapboxgl = maplibregl;
+        window.strava = { maps: { getMap: () => map } };
+        window.dispatchEvent(new CustomEvent('strava:route:change', { detail: null }));
+      });
+    </script>
+  </body>
+</html>
