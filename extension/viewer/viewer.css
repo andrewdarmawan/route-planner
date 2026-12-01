@@ -108,7 +108,8 @@ button.primary {
   position: absolute;
   top: var(--gap);
   left: var(--gap);
-  max-width: min(560px, calc(100vw - 2 * var(--gap)));
+  /* Up to the toolbar and no further, while that leaves a readable width. */
+  max-width: min(560px, calc(100vw - 2 * var(--gap)), max(280px, calc(100vw - var(--toolbar-space, 0px) - 2 * var(--gap))));
   padding: 12px 16px;
 }
 
@@ -412,6 +413,11 @@ button.primary {
     top: auto;
     bottom: 214px;
     right: var(--gap);
+  }
+
+  /* The toolbar is at the bottom here, out of the summary's way. */
+  #summary {
+    max-width: calc(100vw - 2 * var(--gap));
   }
 
   #toolbar .select span {
@@ -757,7 +763,11 @@ button.primary {
   box-sizing: border-box;
 }
 
-#legend #seasons-list small {
+#legend a {
+  color: inherit;
+}
+
+#legend .seasons-list small {
   margin-left: auto;
 }
 

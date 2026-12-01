@@ -43,8 +43,8 @@ import {
   rainTileUrl,
   rainTimesUrls,
 } from '../../viewer/rain.js';
-import { readSeasonData, seasonFeatures, seasonSpotShown, seasonsLayer, todayInJapan } from '../../viewer/seasons-layer.js';
-import { SEASON_KINDS, SEASONS_ATTRIBUTION, aboutDay, describeSpot, formatDay, parseDay, stageColor } from '../../viewer/seasons.js';
+import { bestCount, readSeasonData, seasonFeatures, seasonSpotShown, seasonsLayer, todayInJapan } from '../../viewer/seasons-layer.js';
+import { SEASON_KINDS, SEASON_LAYERS, SEASONS_ATTRIBUTION, aboutDay, describeSpot, formatDay, parseDay, stageColor } from '../../viewer/seasons.js';
 import { SHOPS_MIN_ZOOM, drawBadge, iconName, shopsLayer } from '../../viewer/shops-layer.js';
 import { SHOPS_ATTRIBUTION, describeShop, readShops, shopBadges, shopsDataDate } from '../../viewer/shops.js';
 import {
@@ -66,11 +66,13 @@ const SOURCES = {
   traffic: `${LAYER_PREFIX}traffic`,
   rain: `${LAYER_PREFIX}rain`,
   shops: `${LAYER_PREFIX}shops`,
-  seasons: `${LAYER_PREFIX}seasons`,
+  blossom: `${LAYER_PREFIX}blossom`,
+  autumn: `${LAYER_PREFIX}autumn`,
 };
 const RAIN_LAYER = `${LAYER_PREFIX}rain`;
 const SHOPS_LAYER = `${LAYER_PREFIX}shops`;
-const SEASONS_LAYER = `${LAYER_PREFIX}seasons`;
+/** The blossom and autumn colours layers, by the name of their map layer (the same as their source's). */
+const SEASON_LAYER_IDS = new Map(SEASON_LAYERS.map((layer) => [`${LAYER_PREFIX}${layer.id}`, layer]));
 const TRAFFIC_HITS = TRAFFIC_BESIDE_HIT_LAYERS.map((id) => LAYER_PREFIX + id);
 /** How often to look for a newer rain picture while the layer is on. */
 const RAIN_REFRESH_MS = 150 * 1000;
@@ -149,7 +151,10 @@ class BackgroundSource {
 export async function startLayers({ pmtiles }) {
   const stored = await ext.storage.local.get([LAYER_CHOICES_KEY, LAYER_URLS_KEY]);
   const urls = layerUrls(stored[LAYER_URLS_KEY]);
-  const choices = { traffic: false, rain: false, shops: false, seasons: false, open: false, ...(stored[LAYER_CHOICES_KEY] ?? {}) };
+  const choices = { traffic: false, rain: false, shops: false, blossom: false, autumn: false, open: false, ...(stored[LAYER_CHOICES_KEY] ?? {}) };
+  // Up to version 0.9 blossom and autumn colours were one layer, "seasons".
+  if (choices.seasons) choices.blossom = choices.autumn = true;
+  delete choices.seasons;
   const saveChoices = () => ext.storage.local.set({ [LAYER_CHOICES_KEY]: { ...choices } }).catch(() => {});
 
   // ------------------------------------------------- talking to the page
@@ -201,6 +206,7 @@ export async function startLayers({ pmtiles }) {
     .detail[hidden], [hidden] { display: none !important; }
     .note { color: #5f666d; font-size: 12px; margin: 4px 0 0; }
     .note.problem { color: #b42318; }
+    .note a { color: inherit; }
     ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; font-size: 12px; }
     li { display: flex; align-items: center; gap: 6px; }
     li small { color: #5f666d; }
@@ -339,35 +345,43 @@ export async function startLayers({ pmtiles }) {
     shops.detail.append(credit(SHOPS_ATTRIBUTION));
   }
 
-  // Seasons legend and day.
-  const seasons = layerSection('seasons', 'Blossom and autumn leaves');
-  const seasonsDay = element('input');
-  seasonsDay.type = 'date';
-  seasonsDay.value = todayInJapan();
-  seasonsDay.setAttribute('aria-label', 'Day to show');
-  const seasonsToday = element('button', null, 'Today');
-  seasonsToday.type = 'button';
-  seasonsToday.disabled = true;
-  const seasonsNote = element('p', 'note');
-  const seasonCounts = {};
-  {
+  // Blossom and autumn colours: a legend and a day for each.
+  const seasonParts = {};
+  for (const layer of SEASON_LAYERS) {
+    const section = layerSection(layer.id, layer.title);
+    const day = element('input');
+    day.type = 'date';
+    day.value = todayInJapan();
+    day.setAttribute('aria-label', 'Day to show');
+    const today = element('button', null, 'Today');
+    today.type = 'button';
+    today.disabled = true;
+    const note = element('p', 'note');
+    const counts = {};
     const row = element('div', 'rain-time');
-    row.append(seasonsDay, seasonsToday);
+    row.append(day, today);
     const list = element('ul');
-    for (const kind of SEASON_KINDS) {
+    for (const kind of SEASON_KINDS.filter((one) => layer.kinds.includes(one.id))) {
       const item = element('li');
       const dot = element('span', 'badge');
       dot.style.background = stageColor(kind.id, 'peak');
       dot.style.borderColor = kind.color;
-      seasonCounts[kind.id] = element('small');
-      item.append(dot, element('span', null, kind.label), seasonCounts[kind.id]);
+      counts[kind.id] = element('small');
+      item.append(dot, element('span', null, kind.label), counts[kind.id]);
       list.append(item);
     }
-    seasons.detail.prepend(row, list, seasonsNote, element('p', 'note', 'Bigger, brighter dots are nearer their best. Dates are a rule of thumb.'));
-    seasons.detail.append(credit(SEASONS_ATTRIBUTION));
+    const reports = element('p', 'note', 'Estimates, not reports. What the places say today: ');
+    const link = element('a', null, layer.reports.name);
+    link.href = layer.reports.url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    reports.append(link, '.');
+    section.detail.prepend(row, list, note, element('p', 'note', 'Bigger, brighter dots are nearer their best.'), reports);
+    section.detail.append(credit(SEASONS_ATTRIBUTION));
+    seasonParts[layer.id] = { layer, section, day, today, note, counts, today0: day.value };
   }
 
-  const sections = { traffic, rain, shops, seasons };
+  const sections = { traffic, rain, shops, ...Object.fromEntries(SEASON_LAYERS.map((layer) => [layer.id, seasonParts[layer.id].section])) };
   const altKey = /Mac/i.test(navigator.platform) ? 'Option' : 'Alt';
   panel.append(element('p', 'hint', `${altKey}-click the map for Street View or Google Maps at that spot, without adding a route point.`));
 
@@ -427,12 +441,12 @@ export async function startLayers({ pmtiles }) {
   // ----------------------------------------------------------- the layers
 
   /** Layer definitions per layer, bottom first; sent together. */
-  const onMap = { rain: [], traffic: [], seasons: [], shops: [] };
+  const onMap = { rain: [], traffic: [], blossom: [], autumn: [], shops: [] };
   const sendLayers = () => {
     sent.layers = {
       op: 'layers',
-      layers: [...onMap.rain, ...onMap.traffic, ...onMap.seasons, ...onMap.shops],
-      hit: [...(onMap.traffic.length ? TRAFFIC_HITS : []), ...(onMap.seasons.length ? [SEASONS_LAYER] : []), ...(onMap.shops.length ? [SHOPS_LAYER] : [])],
+      layers: [...onMap.rain, ...onMap.traffic, ...onMap.blossom, ...onMap.autumn, ...onMap.shops],
+      hit: [...(onMap.traffic.length ? TRAFFIC_HITS : []), ...[...onMap.blossom, ...onMap.autumn].map((layer) => layer.id), ...(onMap.shops.length ? [SHOPS_LAYER] : [])],
     };
     toPage(sent.layers);
   };
@@ -645,25 +659,24 @@ export async function startLayers({ pmtiles }) {
     sendLayers();
   }
 
-  // Seasons: two files for all of Japan, downloaded once a visit.
+  // Blossom and autumn colours: two files for all of Japan, downloaded once
+  // a visit and shared by the two layers.
   let seasonsLoading = null;
   let seasonData = null;
-  /** The day shown, as a time. An emptied date box means today. */
-  const seasonTime = () => parseDay(seasonsDay.value) ?? parseDay(todayInJapan());
-  let seasonsToday0 = seasonsDay.value;
+  /** The day a layer shows, as a time. An emptied date box means today. */
+  const seasonTime = (id) => parseDay(seasonParts[id].day.value) ?? parseDay(todayInJapan());
 
-  function sendSeasons() {
+  function sendSeasons(id) {
     if (!seasonData) return;
-    const time = seasonTime();
-    const { collection, best } = seasonFeatures(seasonData.spots, time);
-    for (const kind of SEASON_KINDS) {
-      seasonCounts[kind.id].textContent = best[kind.id] > 0 ? `${best[kind.id].toLocaleString('en-US')} at their best` : 'none at their best';
-    }
-    seasonsToday.disabled = formatDay(time) === todayInJapan();
-    sendSource(SOURCES.seasons, { type: 'geojson', data: collection, attribution: SEASONS_ATTRIBUTION });
+    const { layer, counts, today } = seasonParts[id];
+    const time = seasonTime(id);
+    const { collection, best } = seasonFeatures(seasonData.spots, time, layer.kinds);
+    for (const kind of layer.kinds) counts[kind].textContent = bestCount(best[kind], layer);
+    today.disabled = formatDay(time) === todayInJapan();
+    sendSource(SOURCES[id], { type: 'geojson', data: collection, attribution: SEASONS_ATTRIBUTION });
   }
 
-  async function startSeasons() {
+  async function startSeasons(id) {
     seasonsLoading ??= (async () => {
       const read = async (url, what) => {
         const answer = await fetchLayer({ url });
@@ -680,29 +693,33 @@ export async function startLayers({ pmtiles }) {
       throw error;
     }
     const date = shopsDataDate(seasonData.osm);
-    seasonsNote.textContent = date ? `Trees from OpenStreetMap, ${date}.` : 'Trees from OpenStreetMap.';
-    if (!sent.sources.has(SOURCES.seasons)) sendSeasons();
-    onMap.seasons = [seasonsLayer(SEASONS_LAYER, SOURCES.seasons)];
+    seasonParts[id].note.textContent = date ? `Trees from OpenStreetMap, ${date}.` : 'Trees from OpenStreetMap.';
+    if (!sent.sources.has(SOURCES[id])) sendSeasons(id);
+    onMap[id] = [seasonsLayer(SOURCES[id], SOURCES[id])];
     sendLayers();
   }
 
-  seasonsDay.addEventListener('change', sendSeasons);
-  seasonsToday.addEventListener('click', () => {
-    seasonsDay.value = todayInJapan();
-    sendSeasons();
-  });
+  for (const [id, part] of Object.entries(seasonParts)) {
+    part.day.addEventListener('change', () => sendSeasons(id));
+    part.today.addEventListener('click', () => {
+      part.day.value = todayInJapan();
+      sendSeasons(id);
+    });
+  }
   // A page left open past midnight in Japan moves on with the day, if it was showing today.
   setInterval(() => {
     const now = todayInJapan();
-    if (now === seasonsToday0) return;
-    if (seasonsDay.value === seasonsToday0) seasonsDay.value = now;
-    seasonsToday0 = now;
-    sendSeasons();
+    for (const [id, part] of Object.entries(seasonParts)) {
+      if (now === part.today0) continue;
+      if (part.day.value === part.today0) part.day.value = now;
+      part.today0 = now;
+      sendSeasons(id);
+    }
   }, 60000);
 
   // ------------------------------------------------------------ switching
 
-  const starters = { traffic: startTraffic, rain: refreshRain, shops: startShops, seasons: startSeasons };
+  const starters = { traffic: startTraffic, rain: refreshRain, shops: startShops, ...Object.fromEntries(SEASON_LAYERS.map((layer) => [layer.id, () => startSeasons(layer.id)])) };
 
   async function apply(key) {
     const on = choices[key];
@@ -758,13 +775,13 @@ export async function startLayers({ pmtiles }) {
       tip.hidden = true;
       return;
     }
-    if (feature.layer === SEASONS_LAYER) {
+    if (SEASON_LAYER_IDS.has(feature.layer)) {
       const entry = seasonData?.spots[feature.properties?.index];
       if (!entry || !seasonSpotShown(feature.properties, zoom ?? 0)) {
         tip.hidden = true;
         return;
       }
-      const time = seasonTime();
+      const time = seasonTime(SEASON_LAYER_IDS.get(feature.layer).id);
       const spot = describeSpot(entry.spot, seasonData.dates.kinds[entry.spot.kind], time);
       tip.append(element('strong', null, spot.title));
       if (spot.kind) tip.append(element('span', null, spot.kind));
@@ -865,7 +882,7 @@ export async function startLayers({ pmtiles }) {
           // The top one that is really drawn: seasons spots out of season are see-through when zoomed out.
           const list = Array.isArray(message.features) ? message.features : [];
           const feature =
-            list.find((f) => f && typeof f === 'object' && (f.layer !== SEASONS_LAYER || (seasonData?.spots[f.properties?.index] && seasonSpotShown(f.properties, zoom ?? 0)))) ?? null;
+            list.find((f) => f && typeof f === 'object' && (!SEASON_LAYER_IDS.has(f.layer) || (seasonData?.spots[f.properties?.index] && seasonSpotShown(f.properties, zoom ?? 0)))) ?? null;
           showTip({ x: Number(message.x) || 0, y: Number(message.y) || 0, feature });
         }
         break;

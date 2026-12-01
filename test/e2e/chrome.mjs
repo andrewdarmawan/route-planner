@@ -346,7 +346,7 @@ try {
     await page.close();
   });
 
-  await step('the seasons layer shows each spot as it looks on the chosen day, and a clicked spot gives its dates', async () => {
+  await step('the blossom and autumn layers each show their spots as they look on a chosen day, and a clicked spot gives its dates', async () => {
     const page = await openViewer();
     await page.evaluate(
       ([spots, dates]) => {
@@ -359,51 +359,88 @@ try {
     try {
       await openFixture(page);
       await sleep(500);
-      assert.deepEqual(requests.seasons, { spots: 0, dates: 0 }, 'the seasons data was downloaded before the layer was switched on');
-      await page.click('#seasons-toggle');
-      await page.waitForSelector('body[data-seasons="on"]', { timeout: 10000 });
-      assert.equal(await data(page, 'seasonsCount'), '5');
-      await until(async () => Number(await data(page, 'seasonsDrawn')) === 5, 'the spots never reached the map');
+      assert.deepEqual(requests.seasons, { spots: 0, dates: 0 }, 'the seasons data was downloaded before a layer was switched on');
+
+      // The toolbar is wide with two more switches. The route's card keeps
+      // clear of it, however long the route's name and with every button showing.
+      const cardGap = () =>
+        page.evaluate(() => document.getElementById('toolbar').getBoundingClientRect().left - document.getElementById('summary').getBoundingClientRect().right);
+      const shortName = await page.evaluate(() => {
+        const name = document.getElementById('route-name');
+        const was = name.textContent;
+        name.textContent = '箱根の椿ラインと芦ノ湖スカイラインをまわる長い名前のルート'.repeat(3);
+        for (const id of ['show-file', 'open-in-strava']) document.getElementById(id).hidden = false;
+        return was;
+      });
+      await until(async () => (await cardGap()) >= 8, 'the toolbar covers the route card');
+      await page.evaluate((was) => {
+        document.getElementById('route-name').textContent = was;
+        for (const id of ['show-file', 'open-in-strava']) document.getElementById(id).hidden = true;
+      }, shortName);
+
+      await page.click('#blossom-toggle');
+      await page.waitForSelector('body[data-blossom="on"]', { timeout: 10000 });
+      // Three cherry spots; the ginkgos and the maples belong to the other layer.
+      assert.equal(await data(page, 'blossomCount'), '3');
+      await until(async () => Number(await data(page, 'blossomDrawn')) === 3, 'the cherry spots never reached the map');
       assert.deepEqual(requests.seasons, { spots: 1, dates: 1 });
+      assert.equal(await page.locator('#legend-autumn').isVisible(), false);
 
       // 2 April 2027: the tree and the park are in full bloom; the hill, 600 m up, is not yet.
-      await page.fill('#seasons-day', '2027-04-02');
-      await page.waitForSelector('body[data-seasons-day="2027-04-02"]', { timeout: 5000 });
-      assert.equal(await data(page, 'seasonsBest'), '2,0,0');
-      await until(async () => Number(await data(page, 'seasonsDrawn')) === 5, 'the spots never came back after the day was changed');
-      await page.screenshot({ path: join(artifacts, 'chrome-viewer-seasons.png') });
+      await page.fill('#blossom-day', '2027-04-02');
+      await page.waitForSelector('body[data-blossom-day="2027-04-02"]', { timeout: 5000 });
+      assert.equal(await data(page, 'blossomBest'), '2');
+      await until(async () => Number(await data(page, 'blossomDrawn')) === 3, 'the spots never came back after the day was changed');
       const start = await page.locator('.marker-start').boundingBox();
       await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
       const popup = page.locator('.spot-popup .season-popup');
       await popup.waitFor({ timeout: 5000 });
-      assert.match(await popup.innerText(), /試験の一本桜[\s\S]*Full bloom on 2 Apr[\s\S]*Blooms about 2\d Mar[\s\S]*Worked out from 熊谷[\s\S]*3 days early/);
-      assert.equal(await popup.locator('a').getAttribute('href'), 'https://www.openstreetmap.org/node/201');
+      assert.match(await popup.innerText(), /試験の一本桜[\s\S]*Full bloom on 2 Apr[\s\S]*Blooms about 2\d Mar[\s\S]*Worked out from 熊谷[\s\S]*3 days early[\s\S]*Reports from the places themselves: tenki\.jp/);
+      assert.deepEqual(await popup.locator('a').evaluateAll((links) => links.map((link) => link.href)), ['https://www.openstreetmap.org/node/201', 'https://tenki.jp/sakura/']);
 
-      // Another day takes the popup, which was about the day before, with it.
-      await page.fill('#seasons-day', '2026-11-22');
-      await page.waitForSelector('body[data-seasons-day="2026-11-22"]', { timeout: 5000 });
+      // Autumn colours as well, with a day of its own: the same download serves both.
+      await page.click('#autumn-toggle');
+      await page.waitForSelector('body[data-autumn="on"]', { timeout: 10000 });
+      assert.deepEqual(requests.seasons, { spots: 1, dates: 1 });
+      assert.equal(await data(page, 'autumnCount'), '2');
+      await page.fill('#autumn-day', '2026-11-22');
+      await page.waitForSelector('body[data-autumn-day="2026-11-22"]', { timeout: 5000 });
+      assert.equal(await data(page, 'autumnBest'), '0,1');
+      assert.equal(await data(page, 'blossomDay'), '2027-04-02');
+      await until(async () => Number(await data(page, 'autumnDrawn')) === 2, 'the autumn spots never reached the map');
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-blossom-and-autumn.png') });
+
+      // Another day takes a popup, which was about the day before, with it.
+      await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+      await popup.waitFor({ timeout: 5000 });
+      await page.fill('#blossom-day', '2026-11-22');
+      await page.waitForSelector('body[data-blossom-day="2026-11-22"]', { timeout: 5000 });
       assert.equal(await page.locator('.spot-popup').count(), 0);
-      assert.equal(await data(page, 'seasonsBest'), '0,0,1');
-      await page.click('#seasons-today');
-      await until(async () => (await page.locator('#seasons-today').isDisabled()), '"Today" did not go back to today');
+      assert.equal(await data(page, 'blossomBest'), '0');
+      await page.click('#blossom-today');
+      await until(async () => (await page.locator('#blossom-today').isDisabled()), '"Today" did not go back to today');
+      assert.equal(await data(page, 'autumnDay'), '2026-11-22');
 
-      // The credits show while the layer does, and go with it.
+      // The credits show while either layer does, once, and go with the last of them.
       const credit = () => page.locator('.maplibregl-ctrl-attrib').innerText();
       assert.match(await credit(), /出典：気象庁ホームページ[\s\S]*国土地理院 標高タイル/);
-      // On the OpenStreetMap base map its credit is shown once, not once for the map and once for the layer.
+      assert.equal((await credit()).match(/気象庁/g).length, 1, await credit());
+      // On the OpenStreetMap base map its credit is shown once, not once for the map and once for each layer.
       await page.selectOption('#basemap', 'osm');
       await until(async () => /OpenStreetMap contributors/.test(await credit()), 'the OpenStreetMap credit never showed');
       await sleep(500);
       assert.equal((await credit()).match(/OpenStreetMap contributors/g).length, 1, await credit());
       await page.selectOption('#basemap', 'gsi-pale');
-      await page.click('#seasons-toggle');
-      await page.waitForSelector('body[data-seasons="off"]', { timeout: 5000 });
-      await until(async () => !/気象庁/.test(await credit()), 'the credit stayed after the layer was switched off');
+      await page.click('#blossom-toggle');
+      await page.waitForSelector('body[data-blossom="off"]', { timeout: 5000 });
+      assert.equal(await data(page, 'autumn'), 'on');
+      assert.match(await credit(), /気象庁/);
+      await page.click('#autumn-toggle');
+      await page.waitForSelector('body[data-autumn="off"]', { timeout: 5000 });
+      await until(async () => !/気象庁/.test(await credit()), 'the credit stayed after the layers were switched off');
     } finally {
       await page.evaluate(() => {
-        localStorage.removeItem('seasons-spots-url');
-        localStorage.removeItem('seasons-dates-url');
-        localStorage.removeItem('seasons');
+        for (const key of ['seasons-spots-url', 'seasons-dates-url', 'seasons', 'blossom', 'autumn']) localStorage.removeItem(key);
       });
     }
     await page.close();
@@ -569,7 +606,7 @@ try {
     await context.unroute('https://shop.example/**');
   });
 
-  await step('the layers on a Strava map page: shops, traffic, seasons and rain, read through the extension', async () => {
+  await step('the layers on a Strava map page: shops, traffic, blossom, autumn colours and rain, read through the extension', async () => {
     // Strava's map page stands in at its own address, with the add-on map
     // its real page offers. The layers' data comes from the test website,
     // which sends no CORS headers, through the background script.
@@ -606,7 +643,8 @@ try {
           center: map.getCenter(),
           shops: count('route-planner-shops'),
           roads: count('route-planner-traffic-roads'),
-          seasons: count('route-planner-seasons'),
+          blossom: count('route-planner-blossom'),
+          autumn: count('route-planner-autumn'),
           rainTiles: map.getSource('route-planner-rain')?.tiles?.[0] ?? null,
         };
       });
@@ -643,12 +681,24 @@ try {
       await until(async () => (await onMap())?.roads > 0, 'the roads did not come back after the strength changed');
       assert.ok(requests.traffic > before.traffic);
 
-      // Blossom and autumn leaves, on a day in cherry blossom season: the
-      // named tree at the route's start is in full bloom then.
-      await panel.getByLabel('Blossom and autumn leaves').check();
-      await until(async () => (await onMap())?.seasons > 0, 'no seasons spots reached the map');
-      await panel.locator('input[type=date]').fill('2027-04-02');
-      await until(async () => /^2 at their best/.test((await panel.locator('li small').first().textContent()) ?? ''), 'the day did not change the spots');
+      // Blossom, on a day in cherry blossom season: the named tree at the
+      // route's start is in full bloom then. Autumn colours stay off the map.
+      const seasonsBefore = { ...requests.seasons };
+      await panel.getByLabel('Cherry blossom').check();
+      await until(async () => (await onMap())?.blossom > 0, 'no cherry spots reached the map');
+      assert.equal((await onMap()).autumn, -1, 'the autumn layer came on with the blossom');
+      const blossom = panel.locator('section', { hasText: 'Cherry blossom' });
+      await blossom.locator('input[type=date]').fill('2027-04-02');
+      await until(async () => /^2 in full bloom/.test((await blossom.locator('li small').first().textContent()) ?? ''), 'the day did not change the spots');
+      assert.equal(await blossom.locator('.note a').getAttribute('href'), 'https://tenki.jp/sakura/');
+      // Autumn colours, with a day of its own and no second download.
+      await panel.getByLabel('Autumn colours').check();
+      await until(async () => (await onMap())?.autumn > 0, 'no autumn spots reached the map');
+      const autumn = panel.locator('section', { hasText: 'Autumn colours' });
+      await autumn.locator('input[type=date]').fill('2026-11-22');
+      await until(async () => /^1 at their best/.test((await autumn.locator('li small').last().textContent()) ?? ''), 'the day did not change the autumn spots');
+      assert.match((await blossom.locator('li small').first().textContent()) ?? '', /^2 in full bloom/);
+      assert.deepEqual(requests.seasons, { spots: seasonsBefore.spots + 1, dates: seasonsBefore.dates + 1 });
 
       await panel.getByLabel('Rain radar').check();
       await until(async () => requests.rain.tiles > before.rainTiles && (await onMap())?.rainTiles, 'no rain pictures were asked for');
@@ -657,7 +707,8 @@ try {
       const ours = state.layers.filter((id) => id.startsWith('route-planner-'));
       assert.equal(ours[0], 'route-planner-rain');
       assert.equal(ours.at(-1), 'route-planner-shops');
-      assert.equal(ours.at(-2), 'route-planner-seasons');
+      assert.equal(ours.at(-2), 'route-planner-autumn');
+      assert.equal(ours.at(-3), 'route-planner-blossom');
       assert.match(state.rainTiles, new RegExp(`^routeplanner://rain/\\d{14}/${jmaTime(rainNow)}/`));
       const slider = panel.getByLabel('Rain picture time');
       await slider.fill(await slider.getAttribute('max'));
@@ -711,7 +762,10 @@ try {
       await strava.keyboard.up('Alt');
       await strava.mouse.up();
       assert.equal(await strava.evaluate(() => window.mapClicks), 0, 'half of an Option-click reached the page');
+      // The links come a moment after the click: wait for them, so Escape closes them and not nothing.
+      await panel.locator('.spot').waitFor({ state: 'visible', timeout: 5000 });
       await strava.keyboard.press('Escape');
+      await panel.locator('.spot').waitFor({ state: 'hidden', timeout: 5000 });
       // A plain click is still Strava's.
       await strava.mouse.click(spot.x + 40, spot.y + 40);
       assert.ok((await strava.evaluate(() => window.mapClicks)) > 0, 'a plain click did not reach the page');
@@ -721,14 +775,27 @@ try {
       await strava.reload();
       await until(async () => {
         const s = await onMap();
-        return s && s.shops > 0 && s.roads > 0 && s.seasons > 0 && s.rainTiles;
+        return s && s.shops > 0 && s.roads > 0 && s.blossom > 0 && s.autumn > 0 && s.rainTiles;
       }, 'the layers did not come back after a reload');
 
       // Switched off, they leave the map.
       await panel.getByLabel('Shops').uncheck();
       await panel.getByLabel('Road traffic').uncheck();
       await panel.getByLabel('Rain radar').uncheck();
-      await panel.getByLabel('Blossom and autumn leaves').uncheck();
+      await panel.getByLabel('Cherry blossom').uncheck();
+      await until(async () => (await onMap()).autumn > 0 && (await onMap()).blossom === -1, 'switching blossom off did not leave autumn colours alone');
+      await panel.getByLabel('Autumn colours').uncheck();
+      await until(async () => !(await onMap()).layers.some((id) => id.startsWith('route-planner-')), 'the layers stayed on the map');
+
+      // Someone who had the old single "seasons" layer on gets both.
+      await worker.evaluate(() => chrome.storage.local.set({ stravaLayers: { seasons: true, open: true } }));
+      await strava.reload();
+      await until(async () => {
+        const s = await onMap();
+        return s && s.blossom > 0 && s.autumn > 0;
+      }, 'the old seasons choice did not switch both layers on');
+      await panel.getByLabel('Cherry blossom').uncheck();
+      await panel.getByLabel('Autumn colours').uncheck();
       await until(async () => !(await onMap()).layers.some((id) => id.startsWith('route-planner-')), 'the layers stayed on the map');
 
       // The page cannot use the extension to fetch other files.
