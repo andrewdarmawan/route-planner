@@ -447,7 +447,7 @@ button.primary {
   position: absolute;
   top: 62px;
   right: 54px;
-  width: 236px;
+  width: 256px;
   padding: 10px 12px;
   font-size: 12px;
 }
@@ -671,4 +671,40 @@ button.primary {
 #rain-scale span {
   display: block;
   margin-top: 1px;
+}
+
+/* Shops: the round badges of the map, in the legend */
+
+#legend #shops-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 8px;
+}
+
+#legend #shops-list li {
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* The first two rows are kinds of place and have a note; they take the full width. */
+#legend #shops-list li:nth-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+
+#legend .badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 2.5px var(--border);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.shop-popup a {
+  color: #1c6fd4;
 }

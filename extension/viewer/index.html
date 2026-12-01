@@ -31,6 +31,10 @@
         <input id="rain-toggle" type="checkbox" />
         <span>Rain</span>
       </label>
+      <label class="toggle" title="Show convenience stores and michi-no-eki from OpenStreetMap">
+        <input id="shops-toggle" type="checkbox" />
+        <span>Shops</span>
+      </label>
       <button id="show-file" type="button" hidden>Show in folder</button>
       <button id="open-in-strava" type="button" hidden title="Open this route in Strava's route builder. Strava keeps it only if you click Save there.">Open in Strava</button>
       <input id="file-input" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden />
@@ -51,6 +55,12 @@
         <ul id="legend-list"></ul>
         <p id="traffic-zoom-hint" class="hint" hidden>Zoom in to see the roads.</p>
         <p>Roads without colour were not counted. Those are mostly small local roads. Click a road for its numbers.</p>
+      </section>
+      <section id="legend-shops" hidden>
+        <h2>Shops</h2>
+        <ul id="shops-list"></ul>
+        <p id="shops-zoom-hint" class="hint" hidden>Zoom in to see the shops.</p>
+        <p><span id="shops-data-note"></span> Click a badge for its name and hours.</p>
       </section>
     </aside>
 

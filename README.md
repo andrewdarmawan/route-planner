@@ -2,7 +2,7 @@
 
 Personal cycling route tools for Firefox and Chrome. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
-It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, and open Google Street View at any spot on the map. Planned next: sakura and autumn colour layers, and the same layers inside Strava's route builder.
+It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, mark convenience stores and michi-no-eki, and open Google Street View at any spot on the map. Planned next: sakura and autumn colour layers, and the same layers inside Strava's route builder.
 
 ## Try it
 
@@ -33,6 +33,7 @@ It stays installed when Chrome restarts. After pulling a newer version, run the 
 - Reads files in the encoding they declare, so Japanese names in Shift_JIS or EUC-JP files come out right.
 - Colours main roads by vehicles per day when **Traffic** is switched on (see [Traffic layer](#traffic-layer)).
 - Shows the rain radar for Japan when **Rain** is switched on, for the past hour and the next (see [Rain layer](#rain-layer)).
+- Marks convenience stores and michi-no-eki when **Shops** is switched on (see [Shops layer](#shops-layer)).
 - Offers **Street View here** when you click the map (see [Street View](#street-view)).
 - Opens files you drop into the window or pick with **Open file**.
 - Keeps the last 10 routes so they can be reopened from the toolbar button.
@@ -88,6 +89,23 @@ What to keep in mind:
 - **JMA has pictures at every second zoom level only.** At the levels in between, the viewer cuts them out of the next level out, so the rain looks a little coarser there.
 - **Zoomed in past about 150 km across, the pictures do not get sharper.** Each rain cell is then drawn as a visible square, which is honest about how fine the data is.
 
+## Shops layer
+
+Switch **Shops** on in the toolbar to mark convenience stores and michi-no-eki (roadside stations) on the map. Each is a round badge: a letter on the chain's colour for the big chains (7 for 7-Eleven, F for FamilyMart, L for Lawson and so on), C for other convenience stores, and 道 for a michi-no-eki. Click a badge for the place's name, its opening hours where OpenStreetMap has them, and a link to it on OpenStreetMap.
+
+Zoomed out, badges that would overlap give way to each other, michi-no-eki first, so a city shows a sample rather than a solid mass. From street level every one is drawn.
+
+The data is from [OpenStreetMap](https://www.openstreetmap.org/copyright). It comes as one file for all of Japan, about a megabyte to download, which the viewer fetches the first time the layer is switched on. A job in this repository rebuilds that file on the 3rd of each month from [Geofabrik's extract of Japan](https://download.geofabrik.de/asia/japan.html) and publishes it on the repository's `data` branch (see [Development](#development)). The viewer does not ask OpenStreetMap's own servers anything, and nothing about the area you are looking at is sent anywhere.
+
+What to keep in mind:
+
+- **It is up to a month old, and only as good as OpenStreetMap.** A store that closed last week may still be shown, a new one may be missing, and opening hours are mapped for some places only. The legend shows the date of the data.
+- **A michi-no-eki is found by its name.** OpenStreetMap has no tag of its own for them, so the layer takes rest areas and service areas whose name says 道の駅. One that is mapped some other way is missed.
+- **Chains are told apart by the brand and name tags.** A store with neither gets the plain C badge.
+- **Until the job has run once on the main branch, there is no file**, and the layer says "Not available".
+
+Other kinds of place can be added in one spot: `SHOP_CATEGORIES` in `extension/viewer/shops.js` lists each kind with its OpenStreetMap tags and its badge, and both the viewer and the job that builds the file read that list.
+
 ## Street View
 
 Click anywhere on the map and a small popup offers **Street View here**. It opens Google Maps' Street View at that spot in a new tab. When the spot is on the route, the view faces the way the route runs. Google shows the panorama nearest to that spot, so a click a little off a road still lands on it.
@@ -108,6 +126,7 @@ Google does not allow Street View images to be drawn on a map that is not Google
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
 - Nothing is sent to Google unless you follow a **Street View here** link, which opens Google Maps at that spot.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
+- The first time the shops layer is switched on, the viewer downloads one file for all of Japan from `raw.githubusercontent.com` (this repository's `data` branch). GitHub sees that request, but nothing in it says which area you are looking at.
 - While the rain layer is switched on, the viewer requests rain pictures and their time list from `www.jma.go.jp`, the Japan Meteorological Agency, which then sees the area too. Nothing is requested from it while the layer is off.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of the browser's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - **Open in Strava** sends the route to Strava only when you click it. The extension hands the route only to the Strava tab that button opened. Inside that tab it passes the route to Strava's page as a message, so scripts running on Strava's page could see it too.
@@ -121,6 +140,7 @@ The map shows the credit for whatever is on screen, in its bottom right corner.
 - The aerial photo is made from Landsat 8 images at zoom levels 9 to 13, and GSI asks for those sources to be named, so the credit grows to include them at those zooms.
 - GSI's tiles at zoom 8 and below are built from other organisations' data and each needs a longer credit of its own. The viewer does not use them: zoomed out that far, it draws OpenStreetMap instead, with OpenStreetMap's credit.
 - The traffic layer is credited as 「出典：国土交通省 令和3年度 全国道路・街路交通情勢調査」 with a note that the tiles were converted by shiwaku and are shown processed, which is what the Public Data License asks for.
+- The shops layer is credited as © OpenStreetMap contributors, linked to OpenStreetMap's copyright page, as its Open Database License asks. The data file on the `data` branch carries the same notice.
 - The rain layer is credited as 「出典：気象庁ホームページ「雨雲の動き」を加工して表示」. JMA's [terms](https://www.jma.go.jp/jma/kishou/info/coment.html) ask for the source to be named and for a note when the content is processed, and drawing it see-through over another map is treated as that here.
 
 ## Chrome
@@ -171,6 +191,8 @@ MapLibre GL JS and PMTiles are copied into `extension/vendor/` so the extension 
 
 The traffic layer reads its tiles from the address in `extension/viewer/traffic.js`. To try another copy without editing code, run `localStorage.setItem('traffic-url', 'https://…/file.pmtiles')` in the viewer page's console and reload. The tests use this to read `test/fixtures/traffic-sample.pmtiles`, a few made-up roads with the real tiles' layer and property names; `test/fixtures/make-traffic-sample.py` rebuilds it.
 
+The shops layer reads its file from the address in `extension/viewer/shops.js`, and `localStorage.setItem('shops-url', 'https://…')` points it at another copy. `.github/workflows/shops-data.yml` builds the file: it downloads the Japan extract, keeps the wanted places with `osmium`, and `scripts/shops/build.mjs` writes the file, refusing to if a chain has far fewer stores than expected. On a pull request the job builds the file and attaches it to the run without publishing it. The top of `scripts/shops/build.mjs` has the commands to run it by hand.
+
 The rain layer has the same kind of override: `localStorage.setItem('rain-url', 'https://…')` replaces `https://www.jma.go.jp/bosai/jmatile/data/nowc`. The end-to-end test uses it to stand in for JMA with its own time lists and tiles.
 
 ### Layout
@@ -192,11 +214,15 @@ extension/
   viewer/overlays.js     the traffic switch and legend, and the popup for a clicked spot
   viewer/rain.js         the rain layer: where its pictures come from and how its times are read
   viewer/rain-layer.js   the rain switch, time slider and legend, and loading the pictures
+  viewer/shops.js        the shops layer: its kinds of place, chains and badges, and reading the data file
+  viewer/shops-layer.js  the shops switch, legend and badges on the map
   viewer/dom.js          small page helpers the viewer's modules share
   viewer/streetview.js   the Street View link
   vendor/maplibre/       MapLibre GL JS (BSD-3-Clause)
   vendor/pmtiles/        PMTiles (BSD-3-Clause), with the part of fflate it uses (MIT)
 scripts/                 copying the vendored libraries, the Chrome build and its manifest, drawing the PNG icons
+scripts/shops/           building the shops data file from an OpenStreetMap extract
+.github/workflows/       the monthly job that rebuilds the shops data file
 test/
   unit/                  Node tests, with a stand-in for the browser's extension API
   e2e/                   Firefox test (run.mjs), Chrome test (chrome.mjs) and their test website (site.mjs)
@@ -209,6 +235,7 @@ test/
 - Files without elevation data show no profile yet.
 - Private windows are ignored.
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
+- The shops layer has been tested with a small made-up data file. The real file is first built when the job runs (see [Shops layer](#shops-layer)).
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.
 - In Chrome, a file downloaded from a `data:` address is not opened automatically (see [Chrome](#chrome)).

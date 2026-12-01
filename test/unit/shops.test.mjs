@@ -1,0 +1,151 @@
+// The shops layer: telling kinds of place and chains apart by their
+// OpenStreetMap tags, building the data file, and reading it back.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  SHOP_BRANDS,
+  SHOP_CATEGORIES,
+  SHOPS_ATTRIBUTION,
+  describeShop,
+  osmUrl,
+  readShops,
+  shopBadges,
+  shopBrand,
+  shopCategory,
+  shopsDataDate,
+} from '../../extension/viewer/shops.js';
+import { centreOf, osmId, osmiumFilters, shopsFile } from '../../scripts/shops/convert.mjs';
+
+const point = (id, lon, lat, tags) => ({ type: 'Feature', id, geometry: { type: 'Point', coordinates: [lon, lat] }, properties: tags });
+
+test('chains are recognised in Japanese and English, by brand before name', () => {
+  const brand = (tags) => shopBrand(tags)?.id ?? null;
+  assert.equal(brand({ brand: 'セブン-イレブン' }), 'seven');
+  assert.equal(brand({ name: '7-Eleven Chichibu' }), 'seven');
+  assert.equal(brand({ 'brand:en': 'FamilyMart' }), 'familymart');
+  assert.equal(brand({ name: 'ローソン 横瀬店' }), 'lawson');
+  assert.equal(brand({ brand: 'ローソンストア100' }), 'lawson100');
+  assert.equal(brand({ name: 'ミニストップ' }), 'ministop');
+  assert.equal(brand({ brand: 'デイリーヤマザキ' }), 'dailyyamazaki');
+  assert.equal(brand({ brand: 'Seicomart' }), 'seicomart');
+  assert.equal(brand({ name: 'NewDays 秩父' }), 'newdays');
+  assert.equal(brand({ name: '山田商店' }), null);
+  assert.equal(brand({}), null);
+  // The name mentions another chain; the brand tag decides.
+  assert.equal(brand({ brand: 'FamilyMart', name: 'ファミリーマート ローソン前店' }), 'familymart');
+});
+
+test('a michi-no-eki is a rest or service area named as one, not a bus stop named after it', () => {
+  const category = (tags) => shopCategory(tags)?.id ?? null;
+  assert.equal(category({ highway: 'rest_area', name: '道の駅 ちちぶ' }), 'michi_no_eki');
+  assert.equal(category({ highway: 'services', name: '道の駅 果樹公園あしがくぼ' }), 'michi_no_eki');
+  assert.equal(category({ highway: 'rest_area', 'name:en': 'Michi-no-Eki Chichibu' }), 'michi_no_eki');
+  assert.equal(category({ highway: 'bus_stop', name: '道の駅ちちぶ' }), null);
+  assert.equal(category({ highway: 'rest_area', name: 'Plain lay-by' }), null);
+  assert.equal(category({ shop: 'convenience' }), 'convenience');
+  assert.equal(category({ shop: 'supermarket' }), null);
+  assert.equal(category(undefined), null);
+});
+
+test('every kind of place and every chain has a badge and a filter', () => {
+  const badges = shopBadges();
+  assert.equal(badges.length, SHOP_CATEGORIES.length + SHOP_BRANDS.length);
+  assert.equal(new Set(badges.map((b) => b.icon)).size, badges.length, 'two badges share a name');
+  for (const badge of badges) {
+    assert.ok(badge.label && badge.badge, JSON.stringify(badge));
+    assert.match(badge.color, /^#[0-9a-f]{6}$/);
+    assert.match(badge.ink, /^#[0-9a-f]{6}$/);
+  }
+  assert.deepEqual(osmiumFilters(), ['nwr/highway=rest_area,services', 'nwr/shop=convenience']);
+  assert.match(SHOPS_ATTRIBUTION, /OpenStreetMap contributors/);
+});
+
+test('an area is placed at its middle, and keeps the id of the way or relation it came from', () => {
+  assert.deepEqual(centreOf({ type: 'Point', coordinates: [139.0855, 35.9917] }), [139.0855, 35.9917]);
+  assert.deepEqual(
+    centreOf({ type: 'MultiPolygon', coordinates: [[[[139.17, 36.06], [139.172, 36.06], [139.172, 36.062], [139.17, 36.062], [139.17, 36.06]]]] }),
+    [139.171, 36.061],
+  );
+  assert.equal(centreOf({ type: 'Point', coordinates: [] }), null);
+  assert.equal(osmId('n123'), 'n123');
+  assert.equal(osmId('w45'), 'w45');
+  assert.equal(osmId('a90'), 'w45');
+  assert.equal(osmId('a91'), 'r45');
+  assert.equal(osmId('nonsense'), '');
+});
+
+test('the data file keeps wanted places once each, and reads back as map features', () => {
+  const area = { type: 'MultiPolygon', coordinates: [[[[139.17, 36.06], [139.172, 36.06], [139.172, 36.062], [139.17, 36.06]]]] };
+  const { file, counts } = shopsFile(
+    [
+      point('n1', 139.086, 35.992, { shop: 'convenience', brand: 'セブン-イレブン', name: 'セブン-イレブン 秩父上町店', opening_hours: '24/7' }),
+      point('n3', 139.12, 36.01, { shop: 'convenience', name: '山田商店' }),
+      point('n4', 139.13, 36.02, { shop: 'supermarket', name: 'Not wanted' }),
+      point('n5', 139.14, 36.03, { highway: 'bus_stop', name: '道の駅ちちぶ' }),
+      point('n6', 139.15, 36.04, { highway: 'rest_area', name: '道の駅 ちちぶ' }),
+      // The same station again as its grounds, and the same way twice as osmium writes closed ways.
+      { type: 'Feature', id: 'w20', geometry: { type: 'LineString', coordinates: area.coordinates[0][0] }, properties: { highway: 'rest_area', name: '道の駅 ちちぶ' } },
+      { type: 'Feature', id: 'w21', geometry: { type: 'LineString', coordinates: area.coordinates[0][0] }, properties: { shop: 'convenience', brand: 'Lawson' } },
+      { type: 'Feature', id: 'a42', geometry: area, properties: { shop: 'convenience', brand: 'Lawson' } },
+      point('n7', 139.16, 36.05, { shop: 'convenience', 'disused:shop': 'convenience', name: 'Closed for good' }),
+    ],
+    { generated: '2026-12-01T03:17:00Z', osm: '2026-11-30T21:20:00Z' },
+  );
+  assert.deepEqual(counts, { seven: 1, convenience: 1, michi_no_eki: 1, lawson: 1 });
+  assert.equal(file.format, 1);
+  assert.equal(file.places.length, 4);
+
+  const { features, osm, generated } = readShops(JSON.parse(JSON.stringify(file)));
+  assert.equal(osm, '2026-11-30T21:20:00Z');
+  assert.equal(generated, '2026-12-01T03:17:00Z');
+  const byId = Object.fromEntries(features.map((f) => [f.properties.osm, f]));
+  assert.deepEqual(Object.keys(byId).sort(), ['n1', 'n3', 'n6', 'w21']);
+  assert.deepEqual(byId.n1.geometry.coordinates, [139.086, 35.992]);
+  assert.equal(byId.n1.properties.icon, 'brand-seven');
+  assert.equal(byId.n3.properties.icon, 'convenience');
+  assert.equal(byId.n6.properties.icon, 'michi_no_eki');
+  assert.equal(byId.w21.properties.icon, 'brand-lawson');
+  assert.ok(byId.n6.properties.rank < byId.n1.properties.rank, 'a michi-no-eki outranks a store when badges collide');
+});
+
+test('a file in another layout is refused, and rows it cannot draw are skipped', () => {
+  assert.throws(() => readShops({ format: 2, places: [] }), /layout/);
+  assert.throws(() => readShops(null), /layout/);
+  assert.throws(() => readShops('<html>Not found</html>'), /layout/);
+  const { features } = readShops({
+    format: 1,
+    categories: ['convenience', 'a kind from a newer build'],
+    brands: ['seven', 'a chain from a newer build'],
+    places: [
+      [139.1, 36, 0, 0, 'ok', 'n1', ''],
+      [139.1, 36, 1, -1, 'unknown kind', 'n2', ''],
+      [139.1, 36, 0, 1, 'unknown chain', 'n3', ''],
+      [999, 36, 0, 0, 'bad longitude', 'n4', ''],
+      ['139.1', 36, 0, 0, 'text for a number', 'n5', ''],
+      'not a row',
+    ],
+  });
+  assert.deepEqual(features.map((f) => [f.properties.osm, f.properties.icon]), [['n1', 'brand-seven'], ['n3', 'convenience']]);
+});
+
+test('a place is described for its popup', () => {
+  assert.deepEqual(describeShop({ name: 'セブン-イレブン 秩父上町店', kind: '7-Eleven', hours: '24/7', osm: 'n1' }), {
+    title: 'セブン-イレブン 秩父上町店',
+    kind: '7-Eleven',
+    hours: 'Open 24 hours',
+    osmUrl: 'https://www.openstreetmap.org/node/1',
+  });
+  assert.deepEqual(describeShop({ name: '', kind: 'Lawson', hours: 'Mo-Su 06:00-24:00', osm: 'w21' }), {
+    title: 'Lawson',
+    kind: null,
+    hours: 'Mo-Su 06:00-24:00',
+    osmUrl: 'https://www.openstreetmap.org/way/21',
+  });
+  assert.equal(describeShop(undefined).title, 'Shop');
+  assert.equal(osmUrl('r7'), 'https://www.openstreetmap.org/relation/7');
+  assert.equal(osmUrl('javascript:alert(1)'), null);
+  assert.equal(shopsDataDate('2026-11-30T21:20:00Z'), '30 Nov 2026');
+  assert.equal(shopsDataDate(null), null);
+});
