@@ -38,6 +38,7 @@ Firefox does not let an extension read a downloaded file from disk. So the exten
 
 - Route files are stored only in the extension's local storage on your computer.
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
+- Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of Firefox's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives.
 
 ## Keeping it installed
@@ -90,4 +91,5 @@ test/
 - Climbing totals smooth the elevation over 50 m and ignore changes under 2 m, so they will differ a little from Strava and other tools.
 - Files without elevation data show no profile yet.
 - Private windows are ignored.
+- OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.
 - Firefox only. The viewer page itself also runs in other browsers, but the download catching relies on Firefox features.

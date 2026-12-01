@@ -225,6 +225,43 @@ try {
     await closeTabAndReturn(siteHandle);
   });
 
+  await step('OpenStreetMap tile requests from the viewer name the app, and no others do', async () => {
+    const tile = 'https://tile.openstreetmap.org/0/0/0.png';
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    const viewerHandle = await driver.getWindowHandle();
+    // Record the User-Agent of every OpenStreetMap tile request as it is sent.
+    // The request itself may fail (no network in CI); the headers are still seen.
+    await driver.executeScript(`
+      window.__sent = [];
+      browser.webRequest.onSendHeaders.addListener(
+        (d) => window.__sent.push({
+          own: (d.originUrl || '').startsWith(location.origin),
+          agent: d.requestHeaders.find((h) => h.name.toLowerCase() === 'user-agent')?.value,
+        }),
+        { urls: ['https://tile.openstreetmap.org/*'] },
+        ['requestHeaders'],
+      );
+      fetch(arguments[0]).catch(() => {});
+    `, tile);
+    await driver.switchTo().window(siteHandle);
+    await driver.executeScript("fetch(arguments[0], { mode: 'no-cors' }).catch(() => {});", tile);
+    await driver.switchTo().window(viewerHandle);
+    let sent = [];
+    await driver.wait(async () => {
+      sent = await driver.executeScript('return window.__sent');
+      return sent.some((r) => r.own) && sent.some((r) => !r.own);
+    }, 10000, 'the tile requests were never seen');
+    for (const request of sent) {
+      if (request.own) {
+        assert.match(request.agent, /^RoutePlannerTools\/[\d.]+ \(\+https:\/\/github\.com\/andrewdarmawan\/route-planner\)$/);
+      } else {
+        assert.match(request.agent, /Firefox/);
+      }
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
   await step('turning automatic opening off stops new tabs', async () => {
     await driver.switchTo().newWindow('tab');
     await driver.get(`${viewerOrigin}/viewer/index.html`);

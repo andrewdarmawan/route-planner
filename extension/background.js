@@ -102,6 +102,32 @@ ext.downloads.onChanged.addListener((delta) => {
   handleFinishedDownload(delta.id).catch((error) => console.error('Could not open GPX download', error));
 });
 
+// ------------------------------------------- identifying the viewer to OSM
+
+// OpenStreetMap's tile servers refuse requests they cannot attribute to an
+// app. Web pages are identified by their Referer, but an extension page has
+// none, so its requests are answered with "403 Access blocked". The tile
+// usage policy asks apps without a Referer to send a User-Agent that names
+// the app and a contact address, which is what this does. It applies only to
+// requests made by this extension's own pages; OpenStreetMap tiles loaded by
+// websites are left alone.
+// https://operations.osmfoundation.org/policies/tiles/
+const OSM_TILES = ['https://tile.openstreetmap.org/*'];
+const APP_USER_AGENT = `RoutePlannerTools/${ext.runtime.getManifest().version} (+https://github.com/andrewdarmawan/route-planner)`;
+const OWN_PAGES = ext.runtime.getURL('');
+
+ext.webRequest.onBeforeSendHeaders.addListener(
+  (details) => {
+    const from = details.originUrl ?? details.documentUrl ?? '';
+    if (!from.startsWith(OWN_PAGES)) return {};
+    const requestHeaders = details.requestHeaders.filter((h) => h.name.toLowerCase() !== 'user-agent');
+    requestHeaders.push({ name: 'User-Agent', value: APP_USER_AGENT });
+    return { requestHeaders };
+  },
+  { urls: OSM_TILES },
+  ['blocking', 'requestHeaders'],
+);
+
 ext.action.onClicked.addListener(() => {
   ext.tabs.create({ url: ext.runtime.getURL(VIEWER) });
 });
