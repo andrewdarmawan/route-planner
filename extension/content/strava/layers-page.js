@@ -205,6 +205,16 @@
         return jumpTo.call(this, zoom === null || !options ? options : { ...options, zoom }, data);
       };
     }
+    engineTries = 0;
+    if (attachEngine()) return;
+    map.__routePlannerMoved = false;
+    followAddress();
+  }
+
+  /** Keeps the add-on map on the engine's camera; false when the engine cannot be found (yet). */
+  let engineTries = 0;
+  function attachEngine() {
+    engineTries += 1;
     engine = findEngine();
     const camera = engine?.getCamera();
     if (camera && typeof camera.addStateListener === 'function') {
@@ -218,13 +228,13 @@
       try {
         camera.addStateListener(cameraListener);
         follow(camera.getTarget());
-        return;
+        return true;
       } catch {
         cameraListener = null;
       }
     }
-    map.__routePlannerMoved = false;
-    followAddress();
+    engine = null;
+    return false;
   }
 
   function letGo(oldMap) {
@@ -267,7 +277,8 @@
       current = null;
     }
     if (current === map) {
-      if (map && !cameraListener) followAddress();
+      // The engine may turn up after the add-on map: look again for half a minute.
+      if (map && !cameraListener && !(engineTries < 40 && attachEngine())) followAddress();
       return;
     }
     const old = map;
@@ -294,6 +305,10 @@
     (event) => {
       if (!map || hitLayers.length === 0 || hoverFrame) return;
       const { clientX, clientY } = event;
+      // The map itself only: not the Layers panel, nor Strava's own buttons,
+      // menus and dialogs over the map (the add-on map lets the mouse through
+      // to Strava's map canvas, so that is what the mouse is over on the map).
+      const overMap = event.target instanceof HTMLCanvasElement;
       hoverFrame = requestAnimationFrame(() => {
         hoverFrame = 0;
         let found = null;
@@ -302,7 +317,7 @@
           const x = clientX - box.left;
           const y = clientY - box.top;
           const present = hitLayers.filter((id) => map.getLayer(id));
-          if (present.length && x >= 0 && y >= 0 && x <= box.width && y <= box.height) {
+          if (overMap && present.length && x >= 0 && y >= 0 && x <= box.width && y <= box.height) {
             const reach = 5;
             const [feature] = map.queryRenderedFeatures(
               [
@@ -324,6 +339,32 @@
     },
     { passive: true, capture: true },
   );
+
+  // ------------------------------------------- Alt-click: Street View and Google Maps here
+
+  // A plain click on Strava's map places a route point. A click with Alt
+  // (Option on a Mac) held is kept from Strava's map entirely, and the
+  // content script offers links for that spot instead.
+  const altOnMap = (event) => {
+    if (!event.altKey || !map || !(event.target instanceof HTMLCanvasElement)) return false;
+    const box = map.getContainer().getBoundingClientRect();
+    return event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+  };
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
+    window.addEventListener(
+      type,
+      (event) => {
+        if (!altOnMap(event)) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        if (type !== 'click') return;
+        const box = map.getContainer().getBoundingClientRect();
+        const spot = map.unproject([event.clientX - box.left, event.clientY - box.top]);
+        post({ op: 'spot', x: event.clientX, y: event.clientY, lat: spot.lat, lng: spot.lng, zoom: map.getZoom() });
+      },
+      { capture: true },
+    );
+  }
 
   // --------------------------------------------------------- messages from the extension
 

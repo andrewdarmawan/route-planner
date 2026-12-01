@@ -122,6 +122,8 @@
         "viewer/seasons.js",
         "viewer/seasons-layer.js",
         "viewer/credits.js",
+        "viewer/streetview.js",
+        "lib/google-maps.js",
         "viewer/dom.js",
         "viewer/traffic.js"
       ],

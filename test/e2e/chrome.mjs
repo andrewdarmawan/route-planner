@@ -669,6 +669,36 @@ try {
       assert.match(await tip.textContent(), /セブン-イレブン 秩父テスト店/);
       await strava.screenshot({ path: join(artifacts, 'chrome-strava-layers.png') });
 
+      // Alt-click: links to Street View and Google Maps there, and Strava's map never sees the click.
+      await strava.evaluate(() => {
+        window.mapClicks = 0;
+        document.addEventListener('click', () => window.mapClicks++);
+        document.addEventListener('pointerdown', () => window.mapClicks++);
+      });
+      await strava.mouse.move(spot.x + 40, spot.y + 40);
+      await strava.keyboard.down('Alt');
+      await strava.mouse.down();
+      await strava.mouse.up();
+      await strava.keyboard.up('Alt');
+      const streetView = panel.locator('.spot a', { hasText: 'Street View here' });
+      await streetView.waitFor({ timeout: 5000 });
+      const at = await strava.evaluate(([x, y]) => {
+        const map = window.strava.maps.getMap();
+        const r = map.getContainer().getBoundingClientRect();
+        return map.unproject([x - r.left, y - r.top]);
+      }, [spot.x + 40, spot.y + 40]);
+      const href = new URL(await streetView.getAttribute('href'));
+      assert.equal(href.searchParams.get('map_action'), 'pano');
+      assert.equal(href.searchParams.get('viewpoint'), `${at.lat.toFixed(6)},${at.lng.toFixed(6)}`);
+      assert.match(await panel.locator('.spot a', { hasText: 'Google Maps here' }).getAttribute('href'), /map_action=map/);
+      assert.equal(await strava.evaluate(() => window.mapClicks), 0, "Strava's page saw the Alt-click");
+      await strava.keyboard.press('Escape');
+      await panel.locator('.spot').waitFor({ state: 'hidden', timeout: 5000 });
+      // A plain click is still Strava's.
+      await strava.mouse.click(spot.x + 40, spot.y + 40);
+      assert.ok((await strava.evaluate(() => window.mapClicks)) > 0, 'a plain click did not reach the page');
+      assert.equal(await panel.locator('.spot').isVisible(), false);
+
       // The choices are kept: after a reload the same layers come back.
       await strava.reload();
       await until(async () => {

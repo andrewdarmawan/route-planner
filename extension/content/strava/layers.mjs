@@ -29,6 +29,8 @@ import {
   rainTileTemplateFor,
   trafficTileTemplate,
 } from '../../lib/strava-layers.js';
+import { googleMapsUrl, googleZoom } from '../../lib/google-maps.js';
+import { streetViewUrl } from '../../viewer/streetview.js';
 import {
   RAIN_ATTRIBUTION,
   RAIN_BOUNDS,
@@ -184,7 +186,7 @@ export async function startLayers({ pmtiles }) {
   const style = document.createElement('style');
   style.textContent = `
     :host { all: initial; }
-    .box { position: fixed; z-index: 2147483645; top: 90px; right: 12px; display: flex; flex-direction: column;
+    .box { position: fixed; z-index: 1000; top: 90px; right: 12px; display: flex; flex-direction: column;
       align-items: flex-end; gap: 6px; font: 13px/1.35 system-ui, -apple-system, sans-serif; color: #1d1f21; }
     button { font: inherit; font-weight: 600; padding: 6px 10px; border-radius: 6px; border: 1px solid #c8ccd0;
       background: #fff; color: #1d1f21; cursor: pointer; box-shadow: 0 1px 5px rgba(0,0,0,.25); }
@@ -218,23 +220,31 @@ export async function startLayers({ pmtiles }) {
     .rain-label.forecast { color: #0041ff; }
     .credit { color: #5f666d; font-size: 11px; margin: 6px 0 0; }
     .credit a { color: inherit; }
-    .tip { position: fixed; z-index: 2147483646; pointer-events: none; max-width: 260px; background: #fff; border-radius: 6px;
+    .tip { position: fixed; z-index: 1001; pointer-events: none; max-width: 260px; background: #fff; border-radius: 6px;
       box-shadow: 0 1px 6px rgba(0,0,0,.3); padding: 6px 9px; font: 12px/1.35 system-ui, -apple-system, sans-serif; color: #1d1f21; }
     .tip strong { display: block; font-size: 13px; }
+    .spot { position: fixed; z-index: 1002; display: flex; flex-direction: column; gap: 4px; background: #fff; border-radius: 6px;
+      box-shadow: 0 1px 8px rgba(0,0,0,.35); padding: 8px 10px; font: 13px/1.35 system-ui, -apple-system, sans-serif; color: #1d1f21; }
+    .spot a { color: #1a5fb4; font-weight: 600; text-decoration: none; }
+    .spot a:hover { text-decoration: underline; }
+    .spot small { color: #5f666d; font-size: 11px; }
+    .hint { color: #5f666d; font-size: 11px; margin: 8px 0 0; border-top: 1px solid #e6e8ea; padding-top: 6px; }
     .tip span { color: #5f666d; }
   `;
 
   const box = element('div', 'box');
   const opener = element('button', null, 'Layers');
   opener.type = 'button';
-  opener.title = 'Road traffic, rain radar, shops, and cherry blossom and autumn leaves on this map (added by Route planner tools)';
+  opener.title = 'Road traffic, rain radar, shops, and cherry blossom and autumn leaves on this map. Alt-click the map for Street View (added by Route planner tools)';
   opener.setAttribute('aria-expanded', 'false');
   const panel = element('div', 'panel');
   panel.hidden = true;
   box.append(opener, panel);
   const tip = element('div', 'tip');
   tip.hidden = true;
-  shadow.append(style, box, tip);
+  const spotBox = element('div', 'spot');
+  spotBox.hidden = true;
+  shadow.append(style, box, tip, spotBox);
 
   function layerSection(key, title) {
     const section = element('section');
@@ -345,6 +355,8 @@ export async function startLayers({ pmtiles }) {
   }
 
   const sections = { traffic, rain, shops, seasons };
+  const altKey = /Mac/i.test(navigator.platform) ? 'Option' : 'Alt';
+  panel.append(element('p', 'hint', `${altKey}-click the map for Street View or Google Maps at that spot, without adding a route point.`));
 
   const setOpen = (open) => {
     choices.open = open;
@@ -759,6 +771,43 @@ export async function startLayers({ pmtiles }) {
     tip.style.top = `${Math.min(y + 14, innerHeight - height - 4)}px`;
   }
 
+  // ------------------------------------------------- Street View for an Alt-clicked spot
+
+  function closeSpot() {
+    spotBox.hidden = true;
+    spotBox.replaceChildren();
+  }
+
+  function showSpot({ x, y, lat, lng, zoom: at }) {
+    const links = [
+      ['Street View here', streetViewUrl({ lat, lon: lng })],
+      ['Google Maps here', googleMapsUrl({ lat, lon: lng, zoom: googleZoom(at) })],
+    ].filter(([, url]) => url);
+    if (!links.length) return;
+    spotBox.replaceChildren();
+    for (const [label, url] of links) {
+      const link = element('a', null, label);
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.addEventListener('click', () => setTimeout(closeSpot, 0));
+      spotBox.append(link);
+    }
+    spotBox.append(element('small', null, 'Opens Google Maps in a new tab.'));
+    spotBox.hidden = false;
+    tip.hidden = true;
+    spotBox.style.left = `${Math.min(x + 8, innerWidth - spotBox.offsetWidth - 4)}px`;
+    spotBox.style.top = `${Math.min(y + 8, innerHeight - spotBox.offsetHeight - 4)}px`;
+  }
+
+  // Any other click, Escape or a move of the map closes it.
+  document.addEventListener('pointerdown', (event) => {
+    if (!spotBox.hidden && !event.composedPath().includes(spotBox)) closeSpot();
+  }, true);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeSpot();
+  });
+
   // ------------------------------------------------------ messages from the page
 
   window.addEventListener('message', async (event) => {
@@ -768,11 +817,22 @@ export async function startLayers({ pmtiles }) {
       case 'map': {
         const was = mapPresent;
         mapPresent = Boolean(message.present);
-        if (mapPresent && !was) resendAll();
+        if (mapPresent && !was) {
+          resendAll();
+          // The layers left on last time, once there is a map to put them on.
+          if (!savedStarted) {
+            savedStarted = true;
+            for (const key of Object.keys(sections)) if (choices[key]) apply(key);
+          }
+        }
         showOrHide();
         break;
       }
+      case 'spot':
+        if ([message.lat, message.lng, message.x, message.y].every(Number.isFinite)) showSpot(message);
+        break;
       case 'view':
+        closeSpot();
         zoom = typeof message.zoom === 'number' ? message.zoom : null;
         showHints();
         break;
@@ -799,11 +859,9 @@ export async function startLayers({ pmtiles }) {
     }
   });
 
+  let savedStarted = false;
   // The page's script may have started first, or not yet.
   toPage({ op: 'hello' });
-  for (const key of Object.keys(sections)) {
-    sections[key].toggle.checked = choices[key];
-    if (choices[key]) apply(key);
-  }
+  for (const key of Object.keys(sections)) sections[key].toggle.checked = choices[key];
   setOpen(choices.open);
 }
