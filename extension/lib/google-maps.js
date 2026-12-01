@@ -34,7 +34,9 @@ export const googleZoom = (glZoom) => (Number.isFinite(glZoom) ? glZoom + 1 : nu
 /**
  * Read a map position from the end of a page address, as map pages that
  * keep their position there write it: "#12.5/36.01/139.15" (zoom, latitude,
- * longitude), possibly followed by more parts.
+ * longitude), possibly followed by more parts. Strava's map pages write it
+ * this way (checked on the live pages, 2026-12-01), a few seconds after
+ * they load and again whenever the map moves.
  *
  * Some pages put the longitude before the latitude. Where one of the two
  * numbers cannot be a latitude, as everywhere in Japan, that one is taken as
@@ -43,7 +45,7 @@ export const googleZoom = (glZoom) => (Number.isFinite(glZoom) ? glZoom + 1 : nu
  * @returns {{lat: number, lon: number, zoom: number}|null} `zoom` is the page's own, as written
  */
 export function viewFromHash(hash) {
-  const m = /^#?(?:map=)?(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)(?:\/|$)/.exec(String(hash ?? ''));
+  const m = /^#?(?:map=)?(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)(?:[/&]|$)/.exec(String(hash ?? ''));
   if (!m) return null;
   const [zoom, a, b] = m.slice(1).map(Number);
   if (zoom < 0 || zoom > 24 || Math.abs(a) > 180 || Math.abs(b) > 180) return null;
@@ -60,8 +62,10 @@ export function tileInAddress(url) {
   if (!m) return null;
   const [z, x, y] = m.slice(1).map(Number);
   if (z > 22 || x >= 2 ** z || y >= 2 ** z) return null;
-  // Tiles of vector data are drawn across twice as many pixels as pictures are.
-  return { z, x, y, vector: /\.(pbf|mvt)\b/i.test(url) };
+  // Picture tiles are drawn half the size of tiles of data, so a map shows
+  // them one zoom level deeper. Data tiles come as .pbf or .mvt, or with no
+  // ending at all, as Strava's own do.
+  return { z, x, y, picture: /\.(png|jpe?g|webp)\d*(?:[?#]|$)/i.test(String(url)) };
 }
 
 const tileLon = (x, z) => (x / 2 ** z) * 360 - 180;
@@ -93,8 +97,8 @@ export function viewFromTiles(requests) {
   const ys = level.map((t) => t.y);
   const lon = (tileLon(Math.min(...xs), z) + tileLon(Math.max(...xs) + 1, z)) / 2;
   const lat = (tileLat(Math.min(...ys), z) + tileLat(Math.max(...ys) + 1, z)) / 2;
-  const vector = level.filter((t) => t.vector).length * 2 >= level.length;
-  return { lat, lon, zoom: vector ? z : z - 1 };
+  const pictures = level.filter((t) => t.picture).length * 2 > level.length;
+  return { lat, lon, zoom: pictures ? z - 1 : z };
 }
 
 /**
@@ -107,4 +111,21 @@ export function mapView({ hash, tiles }) {
   if (fromHash) return { ...fromHash, from: 'address' };
   const fromTiles = viewFromTiles(tiles);
   return fromTiles ? { ...fromTiles, from: 'tiles' } : null;
+}
+
+/**
+ * Whether an address is a Google Maps page (or Google's consent page on the
+ * way to one), on any of Google's country domains.
+ */
+export function isGoogleMaps(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = /^(www|maps|consent)\.google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.exec(parsed.hostname);
+  if (!host) return false;
+  return host[1] !== 'www' || /^\/maps(?:[/?]|$)/.test(parsed.pathname);
 }

@@ -83,7 +83,7 @@
     },
     {
       "matches": [
-        "https://www.strava.com/maps/*"
+        "https://www.strava.com/maps*"
       ],
       "js": [
         "content/strava/google-maps.js"

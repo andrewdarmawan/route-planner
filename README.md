@@ -116,19 +116,14 @@ Google does not allow Street View images to be drawn on a map that is not Google
 
 Google's map cannot be used as a base map in Strava's route builder or in the viewer: Google only allows its map through its own pages and API. So the extension offers the next best thing, a quick way to flip to Google Maps at the same place, to check shops, opening hours and photos, and flip back.
 
-- **On Strava's map pages** (the route builder and the heatmap, `https://www.strava.com/maps/…`), a small **Google Maps here** button sits in the bottom left corner. It opens Google Maps in a tab beside Strava's, centred where Strava's map is looking and at the same zoom. Click it again after moving the map and the same Google Maps tab moves there, so there is only ever one.
+- **On Strava's map pages** (`https://www.strava.com/maps`, the route builder and the heatmap), a small **Google Maps here** button sits in the bottom right corner. It opens Google Maps in a tab beside Strava's, centred where Strava's map is looking and at the same zoom. Click it again after moving the map and the same Google Maps tab moves there, so there is only ever one. If you went on from Google Maps to another site in that tab, say a shop's own page, that page is left alone and a new Google Maps tab opens.
 - **In the viewer**, the popup for a clicked spot has **Google Maps here** under **Street View here**. It opens Google Maps centred on that spot at the viewer's zoom.
 
 Both use Google's documented [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started#map-action) format, which needs no key.
 
-Strava's page does not say where its map is looking in any documented way, so the button works it out from two things, in this order:
+The button reads where Strava's map is looking from the end of the page address, where Strava keeps it (`#12.5/36.01/139.15`: zoom, latitude, longitude). For the first few seconds after a page loads, before Strava has written it there, the button goes by the map tiles the page loaded last, which is rougher. If neither says, a note by the button asks you to move the map a little and try again.
 
-1. The end of the page address, where map pages often keep their position (`#12.5/36.01/139.15`).
-2. The addresses of the map picture tiles the page loaded last, such as the heatmap's. This is rougher: the middle of the area those tiles cover.
-
-If neither says, a note by the button asks you to move the map a little and try again. **This has only been tested on a stand-in for Strava's page**, so the first click on the real route builder is the real test. `extension/lib/google-maps.js` is the file to update if Strava's page turns out to work differently.
-
-If the button is missing, reload the page: it is added when a Strava map page loads.
+This was checked on Strava's real pages on 2026-12-01, signed out, in Chromium: the position, the zoom, and that Google Maps opened at the right place. **Not yet checked: the signed-in pages and Firefox**, so say if the button is in the way of something there. `extension/content/strava/google-maps.js` places the button, and `extension/lib/google-maps.js` works out the place.
 
 ## Open in Strava
 
@@ -143,7 +138,7 @@ If the button is missing, reload the page: it is added when a Strava map page lo
 - Route files are stored only in the extension's local storage on your computer. The ten most recent are kept and older ones are deleted.
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
 - Nothing is sent to Google unless you follow a **Street View here** or **Google Maps here** link or click the **Google Maps here** button on Strava, which open Google Maps at that spot.
-- On Strava's map pages the extension adds its button and reads two things, only when the button is clicked: the end of the page address, and the addresses of the map tiles the page loaded last, without the part after `?`. They go to the extension's background script to work out the place, and nowhere else. It reads nothing from your Strava account or routes.
+- On Strava's map pages the extension adds its button and reads two things, only when the button is clicked: the end of the page address, and the addresses of the map tiles the page loaded last, without the part after `?`. They go to the extension's background script to work out the place, and nowhere else. It reads nothing from your Strava account or routes. Before moving the Google Maps tab it opened, the extension looks at that one tab's address, to leave it alone if it no longer shows Google Maps.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
 - The first time the shops layer is switched on, the viewer downloads one file for all of Japan from `raw.githubusercontent.com` (this repository's `data` branch). GitHub sees that request, but nothing in it says which area you are looking at.
 - While the rain layer is switched on, the viewer requests rain pictures and their time list from `www.jma.go.jp`, the Japan Meteorological Agency, which then sees the area too. Nothing is requested from it while the layer is off.
@@ -258,6 +253,6 @@ test/
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
 - The automated tests give the shops layer a small made-up data file. The real data (about 50,000 places) was built and looked at in the viewer by hand on 2026-12-01 (see [Shops layer](#shops-layer)).
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
-- **Google Maps here** on Strava has been tested on a stand-in for Strava's page in Chromium, not on Strava itself (see [Google Maps here](#google-maps-here)).
+- **Google Maps here** on Strava was checked on the real pages signed out, in Chromium. The signed-in pages and Firefox have only been tested on a stand-in for Strava's page (see [Google Maps here](#google-maps-here)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.
 - In Chrome, a file downloaded from a `data:` address is not opened automatically (see [Chrome](#chrome)).

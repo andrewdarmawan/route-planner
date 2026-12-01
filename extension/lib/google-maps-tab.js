@@ -4,9 +4,10 @@
 // content/strava/google-maps.js puts the button on the page and sends what it
 // knows about where the map is looking. The place is worked out here, and
 // one tab is kept for Google Maps: a second click moves that tab instead of
-// opening another, so it works as a side view to flip to and back from.
+// opening another, so it works as a side view to flip to and back from. A
+// tab that has gone on to another site is left alone and a new one opened.
 
-import { googleMapsUrl, googleZoom, mapView } from './google-maps.js';
+import { googleMapsUrl, googleZoom, isGoogleMaps, mapView } from './google-maps.js';
 import { answerMessages } from './messages.js';
 import { ext } from './store.js';
 
@@ -26,7 +27,7 @@ export async function openGoogleMaps(message, sender) {
   if (!url) return { ok: false, reason: 'no-view' };
 
   const { [TAB_KEY]: known = null } = await ext.storage.session.get(TAB_KEY);
-  if (known !== null) {
+  if (known !== null && (await stillGoogleMaps(known, sender))) {
     try {
       const tab = await ext.tabs.update(known, { url, active: true });
       // It may be in another window, when it was dragged out to sit side by side.
@@ -35,12 +36,39 @@ export async function openGoogleMaps(message, sender) {
       }
       return { ok: true, from: view.from };
     } catch {
-      // That tab was closed. Open a new one.
+      // That tab was closed in the meantime. Open a new one.
     }
   }
-  const tab = await ext.tabs.create({ url, index: sender.tab.index + 1, openerTabId: sender.tab.id });
+  const tab = await ext.tabs.create({
+    url,
+    windowId: sender.tab.windowId,
+    index: sender.tab.index + 1,
+    openerTabId: sender.tab.id,
+  });
   await ext.storage.session.set({ [TAB_KEY]: tab.id });
   return { ok: true, from: view.from };
+}
+
+/**
+ * Whether the remembered tab is still there for the taking: open, still
+ * showing Google Maps, and in the same kind of window as the asking tab.
+ *
+ * Someone who followed a link from Google Maps to a shop's website should
+ * not have that page replaced, and a private window's place should not
+ * turn up in an ordinary window's tab, or the other way round.
+ */
+async function stillGoogleMaps(tabId, sender) {
+  let tab;
+  try {
+    tab = await ext.tabs.get(tabId);
+  } catch {
+    return false;
+  }
+  if (Boolean(tab.incognito) !== Boolean(sender.tab.incognito)) return false;
+  // Access to all sites lets the extension see a tab's address. A tab that
+  // has only just been opened may not have one yet.
+  const address = tab.pendingUrl || tab.url || '';
+  return address === '' || address === 'about:blank' || isGoogleMaps(address);
 }
 
 /** Answer the Strava pages' "Google Maps here" button. */

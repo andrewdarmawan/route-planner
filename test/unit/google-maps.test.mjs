@@ -9,7 +9,7 @@ import { EXTENSION_ID, installFakeBrowser } from './helpers/fake-browser.mjs';
 
 const fake = installFakeBrowser();
 await import('../../extension/background.js');
-const { googleMapsUrl, googleZoom, mapView, tileInAddress, viewFromHash, viewFromTiles } = await import(
+const { googleMapsUrl, googleZoom, isGoogleMaps, mapView, tileInAddress, viewFromHash, viewFromTiles } = await import(
   '../../extension/lib/google-maps.js'
 );
 
@@ -57,6 +57,9 @@ test('the position is read from the end of a page address', () => {
   assert.deepEqual(viewFromHash('#12.5/35.99/139.08'), { zoom: 12.5, lat: 35.99, lon: 139.08 });
   assert.deepEqual(viewFromHash('#12.5/35.99/139.08/0/45'), { zoom: 12.5, lat: 35.99, lon: 139.08 });
   assert.deepEqual(viewFromHash('#map=9/35.99/139.08'), { zoom: 9, lat: 35.99, lon: 139.08 });
+  assert.deepEqual(viewFromHash('#map=9/35.99/139.08&layers=C'), { zoom: 9, lat: 35.99, lon: 139.08 });
+  // As Strava's route builder wrote it on 2026-12-01.
+  assert.deepEqual(viewFromHash('#8.64/37.5623/-121.9157'), { zoom: 8.64, lat: 37.5623, lon: -121.9157 });
   // The southern and western halves of the world.
   assert.deepEqual(viewFromHash('#11/-33.86/-70.65'), { zoom: 11, lat: -33.86, lon: -70.65 });
 });
@@ -72,10 +75,13 @@ test('an address that holds no position gives none', () => {
 });
 
 test('a tile address gives its z, x and y', () => {
-  assert.deepEqual(tileInAddress('https://tiles.example/heat/ride/hot/12/3631/1608.png'), { z: 12, x: 3631, y: 1608, vector: false });
-  assert.deepEqual(tileInAddress('https://tiles.example/v4/a.b/12/3631/1608@2x.png'), { z: 12, x: 3631, y: 1608, vector: false });
-  assert.deepEqual(tileInAddress('https://tiles.example/v4/a.b/12/3631/1608.vector.pbf'), { z: 12, x: 3631, y: 1608, vector: true });
-  assert.deepEqual(tileInAddress('https://tiles.example/12/3631/1608'), { z: 12, x: 3631, y: 1608, vector: false });
+  assert.deepEqual(tileInAddress('https://tiles.example/heat/ride/hot/12/3631/1608.png'), { z: 12, x: 3631, y: 1608, picture: true });
+  assert.deepEqual(tileInAddress('https://tiles.example/v4/a.b/12/3631/1608@2x.png'), { z: 12, x: 3631, y: 1608, picture: true });
+  assert.deepEqual(tileInAddress('https://tiles.example/v4/a.b/12/3631/1608@2x.jpg90?sku=1'), { z: 12, x: 3631, y: 1608, picture: true });
+  assert.deepEqual(tileInAddress('https://tiles.example/v4/a.b/12/3631/1608.webp'), { z: 12, x: 3631, y: 1608, picture: true });
+  assert.deepEqual(tileInAddress('https://tiles.example/v4/a.b/12/3631/1608.vector.pbf'), { z: 12, x: 3631, y: 1608, picture: false });
+  // Strava's own data tiles have no ending.
+  assert.deepEqual(tileInAddress('https://www.strava.com/tiles/photos/12/3631/1608'), { z: 12, x: 3631, y: 1608, picture: false });
   // Numbers that cannot be a tile.
   assert.equal(tileInAddress('https://example.com/2026/12/01.png'), null);
   assert.equal(tileInAddress('https://example.com/3/9/1.png'), null);
@@ -94,8 +100,9 @@ test('the tiles loaded last give the middle of what the map shows', () => {
   assert.ok(Math.abs(view.lat - 36.031) < 0.001, String(view.lat));
   // Picture tiles of zoom 12 fill the screen at a GL zoom of about 11.
   assert.equal(view.zoom, 11);
-  // Tiles of vector data are drawn at their own zoom.
+  // Tiles of data are drawn at their own zoom, with or without an ending.
   assert.equal(viewFromTiles(block(50_000, '.vector.pbf')).zoom, 12);
+  assert.equal(viewFromTiles(block(50_000, '')).zoom, 12);
 });
 
 test('only the last burst of tiles counts, and only its main zoom level', () => {
@@ -117,11 +124,11 @@ test('the page address is believed before the tiles', () => {
 
 // ------------------------------------------------- the button's background
 
-const stravaSender = (tabId = 5, url = 'https://www.strava.com/maps/create', frameId = 0) => ({
+const stravaSender = (tabId = 5, url = 'https://www.strava.com/maps/create', frameId = 0, tab = {}) => ({
   id: EXTENSION_ID,
   url,
   frameId,
-  tab: { id: tabId, index: 2, url },
+  tab: { id: tabId, index: 2, windowId: 1, incognito: false, url, ...tab },
 });
 const open = (message, sender = stravaSender()) => fake.send({ type: 'open-google-maps', ...message }, sender);
 
@@ -133,6 +140,68 @@ test('Google Maps opens beside the Strava tab, at the place and zoom in its addr
   assert.equal(tab.url, 'https://www.google.com/maps/@?api=1&map_action=map&center=35.991700%2C139.085500&zoom=13');
   assert.equal(tab.index, 3);
   assert.equal(tab.openerTabId, 5);
+  assert.equal(tab.windowId, 1);
+});
+
+test('Strava\'s main Maps page, whose address has no slash after "maps", may ask too', async () => {
+  const sender = stravaSender(5, 'https://www.strava.com/maps?sport=Ride&style=standard');
+  assert.deepEqual(await open({ hash: '#12/35.9917/139.0855' }, sender), { ok: true, from: 'address' });
+  assert.equal(fake.tabs.length, 1);
+});
+
+test('a tab that has left Google Maps is left alone, and a new one is opened and remembered', async () => {
+  await open({ hash: '#12/35.9917/139.0855' });
+  // Google sends the tab on to its own form of the address: still Google Maps.
+  fake.tabs[0].url = 'https://www.google.com/maps/@35.9917,139.0855,13z';
+  await open({ hash: '#12/35.5000/139.5000' });
+  assert.equal(fake.tabs.length, 1);
+
+  // Then a link is followed to a shop's own website.
+  fake.tabs[0].url = 'https://shop.example/opening-hours';
+  await open({ hash: '#14/35.1000/139.2000' });
+  assert.equal(fake.tabs.length, 2);
+  assert.equal(fake.tabs[0].url, 'https://shop.example/opening-hours');
+  assert.match(fake.tabs[1].url, /center=35\.100000%2C139\.200000/);
+
+  // The new tab is the one that moves from now on.
+  await open({ hash: '#14/35.3000/139.4000' });
+  assert.equal(fake.tabs.length, 2);
+  assert.match(fake.tabs[1].url, /center=35\.300000%2C139\.400000/);
+});
+
+test('a private window and an ordinary one do not share the Google Maps tab', async () => {
+  await open({ hash: '#12/35.9917/139.0855' });
+  const privateStrava = stravaSender(9, 'https://www.strava.com/maps/create', 0, { incognito: true, windowId: 2 });
+  await open({ hash: '#14/35.1000/139.2000' }, privateStrava);
+  assert.equal(fake.tabs.length, 2);
+  assert.match(fake.tabs[0].url, /center=35\.991700%2C139\.085500/);
+  assert.equal(fake.tabs[1].windowId, 2);
+});
+
+test('Google Maps is recognised on Google\'s own addresses only', () => {
+  for (const url of [
+    'https://www.google.com/maps/@?api=1&map_action=map&center=35%2C139',
+    'https://www.google.com/maps/@35.9917,139.0855,13z',
+    'https://www.google.co.jp/maps/place/x',
+    'https://www.google.com/maps',
+    'https://maps.google.com/?q=35,139',
+    'https://consent.google.com/m?continue=https://www.google.com/maps/',
+  ]) {
+    assert.equal(isGoogleMaps(url), true, url);
+  }
+  for (const url of [
+    'https://www.google.com/search?q=maps',
+    'https://www.google.com/mapsfoo',
+    'https://shop.example/maps/',
+    'https://www.google.com.evil.example/maps/',
+    'https://evilgoogle.com/maps/',
+    'http://www.google.com/maps/',
+    'about:blank',
+    '',
+    undefined,
+  ]) {
+    assert.equal(isGoogleMaps(url), false, String(url));
+  }
 });
 
 test('a second click moves the same tab instead of opening another', async () => {
@@ -186,7 +255,9 @@ test('only the top frame of a Strava map page may ask', async () => {
 test('the button is put on Strava\'s map pages only', async () => {
   const manifest = JSON.parse(await readFile(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
   const entry = manifest.content_scripts.find((script) => script.js.includes('content/strava/google-maps.js'));
-  assert.deepEqual(entry.matches, ['https://www.strava.com/maps/*']);
+  // "/maps*": Strava's main Maps page is "/maps?sport=…", and it moves to
+  // "/maps/create" without a page load.
+  assert.deepEqual(entry.matches, ['https://www.strava.com/maps*']);
   assert.equal(entry.world, undefined);
   assert.equal(entry.all_frames, undefined);
 });
