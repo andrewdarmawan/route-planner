@@ -1,0 +1,118 @@
+// A stand-in for the `browser` extension API, just enough of it to run the
+// background script and the storage helpers under Node.
+//
+// Storage calls resolve a few turns later, as the real ones do, so code that
+// reads a value, changes it and writes it back gets the chance to race.
+
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+const copy = (value) => (value === undefined ? undefined : structuredClone(value));
+
+function storageArea({ quotaBytes = Infinity } = {}) {
+  const data = new Map();
+  const size = () => [...data.values()].reduce((sum, v) => sum + JSON.stringify(v).length, 0);
+  return {
+    data,
+    async get(keys) {
+      await turn();
+      if (keys === null || keys === undefined) return Object.fromEntries([...data].map(([k, v]) => [k, copy(v)]));
+      const out = {};
+      for (const key of [].concat(keys)) if (data.has(key)) out[key] = copy(data.get(key));
+      return out;
+    },
+    async getKeys() {
+      await turn();
+      return [...data.keys()];
+    },
+    async set(items) {
+      await turn();
+      const before = new Map(data);
+      for (const [key, value] of Object.entries(items)) data.set(key, copy(value));
+      if (size() > quotaBytes) {
+        data.clear();
+        for (const [k, v] of before) data.set(k, v);
+        throw new Error('QuotaExceededError');
+      }
+    },
+    async remove(keys) {
+      await turn();
+      for (const key of [].concat(keys)) data.delete(key);
+    },
+  };
+}
+
+function event() {
+  const listeners = [];
+  return { listeners, addListener: (fn) => listeners.push(fn) };
+}
+
+export const EXTENSION_ID = 'route-planner@test';
+export const OWN_ORIGIN = 'moz-extension://0000-test';
+
+/**
+ * Install a fake `browser` global and return it with a few test controls.
+ * Call before importing any extension module.
+ */
+export function installFakeBrowser({ sessionQuotaBytes } = {}) {
+  const downloads = new Map();
+  const tabs = [];
+  const fake = {
+    storage: { local: storageArea(), session: storageArea({ quotaBytes: sessionQuotaBytes }) },
+    runtime: {
+      id: EXTENSION_ID,
+      getURL: (path) => `${OWN_ORIGIN}/${path}`,
+      getManifest: () => ({ version: '0.0.0' }),
+      onMessage: event(),
+    },
+    downloads: {
+      onChanged: event(),
+      async search({ id }) {
+        await turn();
+        return downloads.has(id) ? [copy(downloads.get(id))] : [];
+      },
+    },
+    tabs: {
+      async create(tab) {
+        await turn();
+        tabs.push(tab);
+        return tab;
+      },
+    },
+    webRequest: { onBeforeSendHeaders: event() },
+    action: { onClicked: event() },
+  };
+  globalThis.browser = fake;
+
+  return {
+    browser: fake,
+    downloads,
+    tabs,
+    local: fake.storage.local.data,
+    session: fake.storage.session.data,
+    reset() {
+      fake.storage.local.data.clear();
+      fake.storage.session.data.clear();
+      downloads.clear();
+      tabs.length = 0;
+    },
+    /** Deliver a message the way the browser would, and return the reply. */
+    send(message, sender) {
+      const replies = fake.runtime.onMessage.listeners.map((fn) => fn(message, sender));
+      return replies.find((r) => r !== undefined);
+    },
+    /** Report download `id` as finished to the background script. */
+    finishDownload(id) {
+      for (const fn of fake.downloads.onChanged.listeners) fn({ id, state: { current: 'complete' } });
+    },
+  };
+}
+
+/** Wait until `check` returns something truthy. */
+export async function waitFor(check, { timeoutMs = 3000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error('timed out waiting');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}

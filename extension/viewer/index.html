@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GPX viewer</title>
+    <link rel="icon" href="../icons/icon.svg" />
+    <link rel="stylesheet" href="../vendor/maplibre/maplibre-gl.css" />
+    <link rel="stylesheet" href="viewer.css" />
+  </head>
+  <body>
+    <div id="map" aria-label="Route map"></div>
+
+    <header id="summary" class="card" hidden>
+      <h1 id="route-name"></h1>
+      <p id="route-source"></p>
+      <dl id="stats"></dl>
+    </header>
+
+    <div id="toolbar" class="card">
+      <button id="open-file" type="button">Open file</button>
+      <label class="select">
+        <span>Map</span>
+        <select id="basemap"></select>
+      </label>
+      <button id="show-file" type="button" hidden>Show in folder</button>
+      <input id="file-input" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden />
+    </div>
+
+    <section id="profile-panel" class="card" hidden aria-label="Elevation profile">
+      <div id="profile-readout"></div>
+      <canvas id="profile"></canvas>
+    </section>
+
+    <main id="empty" class="card" hidden>
+      <h1>GPX viewer</h1>
+      <p id="empty-message">Drop a GPX file anywhere in this window, or choose one.</p>
+      <button id="empty-open" type="button" class="primary">Choose a file</button>
+      <button id="empty-show" type="button" hidden>Show the download in its folder</button>
+      <section id="recent" hidden>
+        <h2>Recent routes</h2>
+        <ul id="recent-list"></ul>
+      </section>
+      <label id="auto-open-row" class="check" hidden>
+        <input id="auto-open" type="checkbox" />
+        <span>Open GPX files here automatically when a download finishes</span>
+      </label>
+    </main>
+
+    <div id="drop-hint" hidden>Drop the GPX file to view it</div>
+    <div id="toast" role="status" hidden></div>
+
+    <script type="module" src="viewer.js"></script>
+  </body>
+</html>
