@@ -43,9 +43,10 @@ if (command === 'filters') {
     const text = line.replace(/^\u001e/, '').trim();
     if (text) features.push(JSON.parse(text));
   }
-  const { file, counts } = shopsFile(features, { osm });
+  const { file, counts, merged } = shopsFile(features, { osm });
 
   console.log(`${features.length} objects read, ${file.places.length} places kept`);
+  for (const [kind, count] of Object.entries(merged)) console.log(`  ${String(count).padStart(6)}  ${kind} mapped more than once, kept once`);
   for (const [badge, count] of Object.entries(counts).sort((a, b) => b[1] - a[1])) {
     console.log(`  ${String(count).padStart(6)}  ${badge}`);
   }

@@ -59,6 +59,20 @@ export function shopBrand(tags) {
   return null;
 }
 
+const MICHI_NO_EKI = /道の駅|michi[\s-]*no[\s-]*eki|roadside station/i;
+
+/** How an object stands for a michi-no-eki: 0 a rest or service area, 1 tourist information, 2 a car park. Null: it does not. */
+function michiNoEkiSort(tags) {
+  if (/^(rest_area|services)$/.test(tags.highway ?? '')) return 0;
+  // A stop, a shop, a toilet or the like named after the station.
+  if (tags.highway || tags.shop || tags.public_transport) return null;
+  // An information office, board or map stands at the station; a signpost
+  // with the station's name on it points to it from somewhere else.
+  if (tags.tourism === 'information') return /^(guidepost|route_marker|trail_blaze)$/.test(tags.information ?? '') ? null : 1;
+  if (tags.amenity === 'parking') return 2;
+  return null;
+}
+
 /**
  * The kinds of place the layer shows.
  *
@@ -68,22 +82,31 @@ export function shopBrand(tags) {
  * - `badge`, `color`, `ink`: how it is drawn when it has no brand badge.
  * - `rank`: where there is no room for every badge, lower numbers stay.
  * - `merge` (optional): for a kind often mapped more than once, places of
- *   this kind within `within` metres, or with the same name within
- *   `sameName` metres, are kept once. Leave it out for kinds that really do
- *   stand close together or share a name, such as toilets.
+ *   this kind are kept once when they are within `within` metres of each
+ *   other, or have the same name within `sameName` metres, or belong to the
+ *   same chain within `sameBrand` metres (for a store of no chain: have the
+ *   same name). Leave a distance out where it does not apply: toilets really
+ *   do stand close together and share a name.
+ * - `prefer` (optional): of two objects taken for one place, the one this
+ *   gives the lower number for is kept.
+ * - `tidyName` (optional): turns an object's name into the place's.
  */
 export const SHOP_CATEGORIES = [
   {
     id: 'michi_no_eki',
     label: 'Michi-no-eki',
     note: 'roadside station',
-    // OpenStreetMap has no tag of its own for a michi-no-eki. They are
+    // OpenStreetMap has no tag of its own for a michi-no-eki. Most are
     // mapped as rest areas (or service areas, when they sell fuel) whose
-    // name says 道の駅. Bus stops and car parks named after one do not count.
-    osmium: ['nwr/highway=rest_area,services'],
-    matches: (tags) =>
-      /^(rest_area|services)$/.test(tags.highway ?? '') &&
-      /道の駅|michi[\s-]*no[\s-]*eki|roadside station/i.test(tagText(tags, ['name', 'name:ja', 'name:en', 'official_name'])),
+    // name says 道の駅. About one in six is only there as a tourist
+    // information point or as a car park with the station's name, so those
+    // count too, and give way to a rest area mapped for the same station.
+    // Bus stops, toilets and shops named after one do not count.
+    osmium: ['nwr/highway=rest_area,services', 'nwr/name=*道の駅*'],
+    matches: (tags) => michiNoEkiSort(tags) !== null && MICHI_NO_EKI.test(tagText(tags, ['name', 'name:ja', 'name:en', 'official_name'])),
+    prefer: (tags) => michiNoEkiSort(tags) ?? 9,
+    // "道の駅 ちちぶ 第2駐車場" is the car park of 道の駅 ちちぶ.
+    tidyName: (name) => name.replace(/[\s　]*(?:第?[0-9０-９一二三四五]+)?[\s　]*(?:大型車?|普通車?|小型車?|臨時|第?[0-9０-９一二三四五]+)?[\s　]*(?:駐車場|駐車ゾーン|パーキング|parking)(?:[\s　]*[0-9０-９A-Za-zＡ-Ｚ一二三四五]+)?$/i, '').trim() || name,
     badge: '道',
     color: '#7a4a1c',
     rank: 0,
@@ -99,6 +122,8 @@ export const SHOP_CATEGORIES = [
     badge: 'C',
     color: '#495057',
     rank: 1,
+    // A store is often mapped as a point and again as its building.
+    merge: { sameBrand: 25 },
   },
 ];
 

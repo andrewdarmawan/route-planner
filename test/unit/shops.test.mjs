@@ -60,7 +60,7 @@ test('every kind of place and every chain has a badge and a filter', () => {
     assert.match(badge.color, /^#[0-9a-f]{6}$/);
     assert.match(badge.ink, /^#[0-9a-f]{6}$/);
   }
-  assert.deepEqual(osmiumFilters(), ['nwr/highway=rest_area,services', 'nwr/shop=convenience']);
+  assert.deepEqual(osmiumFilters(), ['nwr/highway=rest_area,services', 'nwr/name=*道の駅*', 'nwr/shop=convenience']);
   assert.match(SHOPS_ATTRIBUTION, /OpenStreetMap<\/a> contributors/);
 });
 
@@ -128,12 +128,86 @@ test('a michi-no-eki mapped more than once is kept once, and two that share a na
     rest('n7', 131.3800, 31.5400, '道の駅なんごう'),
     // Another station 760 m from the first, under its own name.
     rest('n8', 133.6880, 35.2820, '道の駅 風の家'),
-    // Stores are never merged, however close or alike.
-    point('n9', 139.0000, 36.0000, { shop: 'convenience', name: '山田商店' }),
-    point('n10', 139.0001, 36.0000, { shop: 'convenience', name: '山田商店' }),
   ]);
-  assert.deepEqual(counts, { michi_no_eki: 4, convenience: 2 });
-  assert.deepEqual(file.places.map((row) => row[5]).sort(), ['n1', 'n10', 'n6', 'n7', 'n8', 'n9']);
+  assert.deepEqual(counts, { michi_no_eki: 4 });
+  assert.deepEqual(file.places.map((row) => row[5]).sort(), ['n1', 'n6', 'n7', 'n8']);
+});
+
+test('a michi-no-eki mapped only as tourist information or as a car park is found, and gives way to its rest area', () => {
+  const category = (tags) => shopCategory(tags)?.id ?? null;
+  assert.equal(category({ tourism: 'information', name: '道の駅 みなの' }), 'michi_no_eki');
+  assert.equal(category({ amenity: 'parking', name: '道の駅 みなの 駐車場' }), 'michi_no_eki');
+  // Named after the station, but not the station.
+  assert.equal(category({ amenity: 'toilets', name: '道の駅 みなの' }), null);
+  assert.equal(category({ shop: 'farm', name: '道の駅 みなの 直売所' }), null);
+  assert.equal(category({ highway: 'bus_stop', tourism: 'information', name: '道の駅 みなの' }), null);
+  assert.equal(category({ tourism: 'information', information: 'guidepost', name: '道の駅 みなの' }), null);
+  assert.equal(category({ tourism: 'information', information: 'office', name: '道の駅 みなの' }), 'michi_no_eki');
+  assert.equal(category({ amenity: 'parking', name: '市営駐車場' }), null);
+
+  const { file, counts, merged } = shopsFile([
+    // The car park comes first in the extract, the rest area after: the rest area is kept.
+    point('n1', 139.1000, 36.0700, { amenity: 'parking', name: '道の駅 みなの 第2駐車場' }),
+    point('n2', 139.1010, 36.0705, { highway: 'rest_area', name: '道の駅 みなの', opening_hours: '09:00-17:00' }),
+    point('n3', 139.1012, 36.0704, { tourism: 'information', name: '道の駅みなの 案内所' }),
+    // A station with nothing but an information point.
+    point('n4', 138.9000, 36.2000, { tourism: 'information', name: '道の駅 上野' }),
+    // A station with nothing but two car parks: one place, named without "car park".
+    point('n5', 138.5000, 36.4000, { amenity: 'parking', name: '道の駅 六合 駐車場' }),
+    point('n6', 138.5008, 36.4003, { amenity: 'parking', name: '道の駅 六合 大型車駐車場' }),
+  ]);
+  assert.deepEqual(counts, { michi_no_eki: 3 });
+  assert.deepEqual(merged, { michi_no_eki: 3 });
+  assert.deepEqual(
+    file.places.map(([lon, lat, , , name, id, hours]) => [lon, lat, name, id, hours]),
+    [
+      [138.5, 36.4, '道の駅 六合', 'n5', ''],
+      [138.9, 36.2, '道の駅 上野', 'n4', ''],
+      // Drawn where the rest area is, not where the car park was.
+      [139.101, 36.0705, '道の駅 みなの', 'n2', '09:00-17:00'],
+    ],
+  );
+});
+
+test('a store mapped twice is kept once, the one that says more; neighbours of other chains stay', () => {
+  const store = (id, lon, lat, tags) => point(id, lon, lat, { shop: 'convenience', ...tags });
+  const { file, counts, merged } = shopsFile([
+    // A bare point, and 10 m away the building with the branch's name and hours.
+    store('n1', 139.00000, 36.00000, { brand: 'FamilyMart', name: 'ファミリーマート' }),
+    store('w2', 139.00010, 36.00003, { brand: 'FamilyMart', name: 'ファミリーマート 秩父上町店', opening_hours: '24/7' }),
+    // A Lawson next door: another chain, so another store.
+    store('n3', 139.00012, 36.00008, { brand: 'Lawson', name: 'ローソン 秩父上町店' }),
+    // Two 7-Elevens 60 m apart are two stores.
+    store('n4', 139.01000, 36.00000, { brand: 'セブン-イレブン' }),
+    store('n5', 139.01066, 36.00000, { brand: 'セブン-イレブン' }),
+    // Stores of no chain: the same name side by side is one store, different names are two.
+    store('n6', 139.02000, 36.00000, { name: '山田商店' }),
+    store('n7', 139.02010, 36.00000, { name: '山田商店' }),
+    store('n8', 139.02012, 36.00005, { name: '鈴木商店' }),
+    store('n9', 139.03000, 36.00000, {}),
+    store('n10', 139.03005, 36.00000, {}),
+  ]);
+  assert.deepEqual(counts, { familymart: 1, lawson: 1, seven: 2, convenience: 4 });
+  assert.deepEqual(merged, { convenience: 2 });
+  const family = file.places.find((row) => row[5] === 'w2');
+  assert.deepEqual(family, [139.0001, 36.00003, 1, 1, 'ファミリーマート 秩父上町店', 'w2', '24/7']);
+  assert.deepEqual(file.places.map((row) => row[5]).sort(), ['n10', 'n3', 'n4', 'n5', 'n6', 'n8', 'n9', 'w2']);
+});
+
+test('every store in Japan is compared only with the ones around it', () => {
+  // 60,000 stores on a grid 200 m apart, and a second copy of every tenth one 8 m away.
+  const features = [];
+  for (let i = 0; i < 60000; i++) {
+    const lon = 135 + (i % 300) * 0.0022;
+    const lat = 34 + Math.floor(i / 300) * 0.0018;
+    features.push(point(`n${i}`, lon, lat, { shop: 'convenience', brand: 'Lawson' }));
+    if (i % 10 === 0) features.push(point(`n${100000 + i}`, lon + 0.00009, lat, { shop: 'convenience', brand: 'Lawson' }));
+  }
+  const started = Date.now();
+  const { counts, merged } = shopsFile(features);
+  assert.deepEqual(counts, { lawson: 60000 });
+  assert.deepEqual(merged, { convenience: 6000 });
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
 });
 
 test('a file in another layout is refused, and rows it cannot draw are skipped', () => {
