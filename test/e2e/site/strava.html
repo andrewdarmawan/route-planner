@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Route builder stand-in</title>
+  </head>
+  <body>
+    <!--
+      Stands in for Strava's route builder in the end-to-end test, with the
+      upload control built in the ways a page might build it. ?variant=
+        input     a hidden file input for GPX files is already on the page
+        detached  an "Upload" button makes a file input off the page and clicks it
+        menu      an "Upload" button opens a menu whose "Import GPX" entry adds a
+                  file input to a dialog and clicks it; a link that would leave the
+                  page also says "Import"
+        decoys    "Export GPX" comes before the upload button, and a hidden photo
+                  input is on the page; neither may get the file
+        elsewhere the upload button turns the page into another page in place,
+                  which has a file input for GPX files of its own
+        none      no upload control at all
+    -->
+    <div id="panel"></div>
+    <script>
+      const variant = new URLSearchParams(location.search).get('variant');
+      const panel = document.getElementById('panel');
+
+      function receive(input) {
+        input.addEventListener('change', async () => {
+          const file = input.files[0];
+          document.body.dataset.received = JSON.stringify({ name: file.name, text: await file.text() });
+        });
+      }
+
+      function fileInput() {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.gpx';
+        receive(input);
+        return input;
+      }
+
+      function button(label, onClick, { aria = null } = {}) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        if (aria) b.setAttribute('aria-label', aria);
+        b.addEventListener('click', onClick);
+        panel.append(b);
+        return b;
+      }
+
+      // Like a single-page app, the controls appear a moment after load.
+      setTimeout(() => {
+        button('Upload activity', () => {
+          document.body.dataset.wrongButton = 'yes';
+        });
+        if (variant === 'input') {
+          const input = fileInput();
+          input.hidden = true;
+          panel.append(input);
+        } else if (variant === 'detached') {
+          button('⇪', () => fileInput().click(), { aria: 'Upload' });
+        } else if (variant === 'decoys') {
+          button('Export GPX', () => {
+            document.body.dataset.wrongButton = 'export';
+          });
+          const photos = fileInput();
+          photos.accept = 'image/*';
+          photos.hidden = true;
+          photos.addEventListener('change', () => {
+            document.body.dataset.wrongButton = 'photo input';
+          });
+          panel.append(photos);
+          button('Upload', () => fileInput().click());
+        } else if (variant === 'elsewhere') {
+          button('Upload', () => {
+            history.pushState(null, '', '/upload/select');
+            panel.replaceChildren();
+            const input = fileInput();
+            input.hidden = true;
+            panel.append(input);
+          });
+        } else if (variant === 'menu') {
+          const leave = document.createElement('a');
+          leave.href = '/elsewhere';
+          leave.textContent = 'Import from another app';
+          panel.append(leave);
+          button('Upload', () => {
+            const item = button('Import GPX file', () => {
+              const dialog = document.createElement('dialog');
+              const input = fileInput();
+              input.style.display = 'none';
+              dialog.append(input);
+              document.body.append(dialog);
+              dialog.show();
+              input.click();
+            });
+            item.setAttribute('role', 'menuitem');
+          });
+        }
+      }, 300);
+    </script>
+  </body>
+</html>

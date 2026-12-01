@@ -82,9 +82,18 @@ export function installFakeBrowser({ sessionQuotaBytes } = {}) {
     tabs: {
       async create(tab) {
         await turn();
-        tabs.push(tab);
+        const created = { id: 100 + tabs.length, ...tab };
+        tabs.push(created);
+        return created;
+      },
+      async update(id, changes) {
+        await turn();
+        const tab = tabs.find((t) => t.id === id);
+        if (!tab) throw new Error(`No tab with id ${id}`);
+        Object.assign(tab, changes);
         return tab;
       },
+      onRemoved: event(),
     },
     webRequest: { onBeforeSendHeaders: event() },
     action: { onClicked: event() },
@@ -107,6 +116,10 @@ export function installFakeBrowser({ sessionQuotaBytes } = {}) {
     send(message, sender) {
       const replies = fake.runtime.onMessage.listeners.map((fn) => fn(message, sender));
       return replies.find((r) => r !== undefined);
+    },
+    /** Report tab `id` as closed. */
+    closeTab(id) {
+      for (const fn of fake.tabs.onRemoved.listeners) fn(id, {});
     },
     /** Report download `id` as finished to the background script. */
     finishDownload(id) {
