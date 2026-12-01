@@ -1,5 +1,5 @@
 // The viewer's map layers on Strava's map pages: road traffic, the rain
-// radar with its time slider, and shops. Loaded by layers.js in the
+// radar with its time slider, shops, and cherry blossom and autumn colours. Loaded by layers.js in the
 // extension's content-script world.
 //
 // How it fits together:
@@ -29,6 +29,8 @@ import {
   rainTileTemplateFor,
   trafficTileTemplate,
 } from '../../lib/strava-layers.js';
+import { REPORT_STATUSES, REPORTS_ATTRIBUTION, REPORTS_MIN_ZOOM, describeReading, describeReport, reportFeatures, reportsLayers } from '../../lib/autumn-reports.js';
+import { REPORTS_STORE_KEY, createAutumnReports } from '../../lib/autumn-reports-loader.js';
 import { googleMapsUrl, googleZoom } from '../../lib/google-maps.js';
 import { streetViewUrl } from '../../viewer/streetview.js';
 import {
@@ -70,6 +72,10 @@ const SOURCES = {
   autumn: `${LAYER_PREFIX}autumn`,
 };
 const RAIN_LAYER = `${LAYER_PREFIX}rain`;
+/** What the autumn colour spots report today (tenki.jp): its source and its layer. */
+const REPORTS_LAYER = `${LAYER_PREFIX}autumn-reports`;
+/** The map has to stay still this long before the reports for its middle are read. */
+const REPORTS_SETTLE_MS = 700;
 const SHOPS_LAYER = `${LAYER_PREFIX}shops`;
 /** The blossom and autumn colours layers, by the name of their map layer (the same as their source's). */
 const SEASON_LAYER_IDS = new Map(SEASON_LAYERS.map((layer) => [`${LAYER_PREFIX}${layer.id}`, layer]));
@@ -151,7 +157,7 @@ class BackgroundSource {
 export async function startLayers({ pmtiles }) {
   const stored = await ext.storage.local.get([LAYER_CHOICES_KEY, LAYER_URLS_KEY]);
   const urls = layerUrls(stored[LAYER_URLS_KEY]);
-  const choices = { traffic: false, rain: false, shops: false, blossom: false, autumn: false, open: false, ...(stored[LAYER_CHOICES_KEY] ?? {}) };
+  const choices = { traffic: false, rain: false, shops: false, blossom: false, autumn: false, autumnReports: false, open: false, ...(stored[LAYER_CHOICES_KEY] ?? {}) };
   // Up to version 0.9 blossom and autumn colours were one layer, "seasons".
   if (choices.seasons) choices.blossom = choices.autumn = true;
   delete choices.seasons;
@@ -201,6 +207,9 @@ export async function startLayers({ pmtiles }) {
       box-shadow: 0 2px 10px rgba(0,0,0,.3); padding: 10px 12px; box-sizing: border-box; }
     section + section { border-top: 1px solid #e6e8ea; margin-top: 8px; padding-top: 8px; }
     label.switch { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+    label.switch.sub { font-weight: 500; font-size: 12px; margin-top: 6px; align-items: flex-start; gap: 6px; }
+    label.switch.sub input { width: 13px; height: 13px; margin-top: 2px; flex: none; }
+    .badge.report { border: 2px solid #fff; box-shadow: 0 0 0 1px #343a40; width: 9px; height: 9px; margin: 0 2px; }
     input[type=checkbox] { margin: 0; width: 15px; height: 15px; accent-color: #fc5200; }
     .detail { margin: 6px 0 0 23px; }
     .detail[hidden], [hidden] { display: none !important; }
@@ -381,6 +390,33 @@ export async function startLayers({ pmtiles }) {
     seasonParts[layer.id] = { layer, section, day, today, note, counts, today0: day.value };
   }
 
+  // What the autumn colour spots report today, read from tenki.jp: a switch
+  // of its own in the autumn section, off until asked for.
+  const reportsToggle = element('input');
+  reportsToggle.type = 'checkbox';
+  reportsToggle.name = 'autumn-reports';
+  const reportsKey = element('ul');
+  const reportsNote = element('p', 'note');
+  reportsNote.setAttribute('role', 'status');
+  const reportsCredit = credit(REPORTS_ATTRIBUTION);
+  {
+    const label = element('label', 'switch sub');
+    label.title = "Your browser reads tenki.jp's autumn colour pages for the prefecture in the middle of the map. What it reads stays on this computer.";
+    label.append(reportsToggle, element('span', null, 'What the places report today, from tenki.jp'));
+    for (const status of REPORT_STATUSES) {
+      const item = element('li');
+      const dot = element('span', 'badge report');
+      dot.style.background = status.color;
+      item.append(dot, element('span', null, status.label), element('small', null, status.word));
+      reportsKey.append(item);
+    }
+    const detail = seasonParts.autumn.section.detail;
+    detail.insertBefore(reportsNote, detail.querySelector('.credit'));
+    detail.insertBefore(reportsKey, reportsNote);
+    detail.insertBefore(label, reportsKey);
+    detail.append(reportsCredit);
+  }
+
   const sections = { traffic, rain, shops, ...Object.fromEntries(SEASON_LAYERS.map((layer) => [layer.id, seasonParts[layer.id].section])) };
   const altKey = /Mac/i.test(navigator.platform) ? 'Option' : 'Alt';
   panel.append(element('p', 'hint', `${altKey}-click the map for Street View or Google Maps at that spot, without adding a route point.`));
@@ -441,12 +477,17 @@ export async function startLayers({ pmtiles }) {
   // ----------------------------------------------------------- the layers
 
   /** Layer definitions per layer, bottom first; sent together. */
-  const onMap = { rain: [], traffic: [], blossom: [], autumn: [], shops: [] };
+  const onMap = { rain: [], traffic: [], blossom: [], autumn: [], reports: [], shops: [] };
   const sendLayers = () => {
     sent.layers = {
       op: 'layers',
-      layers: [...onMap.rain, ...onMap.traffic, ...onMap.blossom, ...onMap.autumn, ...onMap.shops],
-      hit: [...(onMap.traffic.length ? TRAFFIC_HITS : []), ...[...onMap.blossom, ...onMap.autumn].map((layer) => layer.id), ...(onMap.shops.length ? [SHOPS_LAYER] : [])],
+      layers: [...onMap.rain, ...onMap.traffic, ...onMap.blossom, ...onMap.autumn, ...onMap.reports, ...onMap.shops],
+      hit: [
+        ...(onMap.traffic.length ? TRAFFIC_HITS : []),
+        ...[...onMap.blossom, ...onMap.autumn].map((layer) => layer.id),
+        ...(onMap.reports.length ? [REPORTS_LAYER] : []),
+        ...(onMap.shops.length ? [SHOPS_LAYER] : []),
+      ],
     };
     toPage(sent.layers);
   };
@@ -700,10 +741,14 @@ export async function startLayers({ pmtiles }) {
   }
 
   for (const [id, part] of Object.entries(seasonParts)) {
-    part.day.addEventListener('change', () => sendSeasons(id));
+    part.day.addEventListener('change', () => {
+      sendSeasons(id);
+      if (id === 'autumn') applyReports();
+    });
     part.today.addEventListener('click', () => {
       part.day.value = todayInJapan();
       sendSeasons(id);
+      if (id === 'autumn') applyReports();
     });
   }
   // A page left open past midnight in Japan moves on with the day, if it was showing today.
@@ -714,8 +759,106 @@ export async function startLayers({ pmtiles }) {
       if (part.day.value === part.today0) part.day.value = now;
       part.today0 = now;
       sendSeasons(id);
+      if (id === 'autumn') applyReports();
     }
   }, 60000);
+
+  // What the autumn colour spots report today. The pages are tenki.jp's, read
+  // for the prefecture in the middle of the map, a page a second, through the
+  // background script (no cookies, and no word of Strava), and kept in the
+  // extension's storage on this computer. See lib/autumn-reports.js.
+  const reports = createAutumnReports({
+    fetchText: async (url) => {
+      const answer = await fetchLayer({ url });
+      if (answer.status !== 200) throw Object.assign(new Error(`${answer.status} for ${url}`), { status: answer.status });
+      return new TextDecoder().decode(answer.data);
+    },
+    store: {
+      get: async () => (await ext.storage.local.get(REPORTS_STORE_KEY))[REPORTS_STORE_KEY],
+      set: (value) => ext.storage.local.set({ [REPORTS_STORE_KEY]: value }),
+    },
+    urls: { reports: urls.reports, geocoder: urls.geocoder, reverseGeocoder: urls.reverseGeocoder },
+  });
+  /** The middle of the map, to a tenth of a degree. */
+  let centre = null;
+  /** What has been read this visit, by prefecture. */
+  const reportsRead = new Map();
+  /** Counts up with every change of mind, so a reading under way knows to stop. */
+  let reportsTurn = 0;
+  let reportsTimer = null;
+  /** The reports are today's: they show while the autumn layer is on and shows today. */
+  const reportsShown = () => choices.autumn && choices.autumnReports && formatDay(seasonTime('autumn')) === todayInJapan();
+  const reportSpots = () => [...reportsRead.values()].flatMap((state) => state.spots.map((spot) => ({ ...spot, state })));
+
+  function sayReports(text, problem = false) {
+    reportsNote.textContent = text;
+    reportsNote.hidden = !text;
+    reportsNote.classList.toggle('problem', problem);
+  }
+
+  function drawReports() {
+    sendSource(REPORTS_LAYER, { type: 'geojson', data: reportFeatures(reportSpots()), attribution: REPORTS_ATTRIBUTION });
+    if (!onMap.reports.length) {
+      onMap.reports = reportsLayers(REPORTS_LAYER, REPORTS_LAYER);
+      sendLayers();
+    }
+  }
+
+  async function readReports() {
+    const mine = ++reportsTurn;
+    if (!reportsShown() || zoom === null || !centre) return;
+    if (zoom < REPORTS_MIN_ZOOM) {
+      sayReports(reportsRead.size ? '' : 'Zoom in to read the reports for the prefecture in the middle of the map.');
+      return;
+    }
+    const current = () => mine === reportsTurn && reportsShown();
+    try {
+      const state = await reports.load(centre, {
+        cancelled: () => !current(),
+        onUpdate: (update) => {
+          if (!reportsShown()) return;
+          reportsRead.set(update.code, update);
+          drawReports();
+          if (mine === reportsTurn) sayReports(describeReading(update));
+        },
+      });
+      if (!current()) return;
+      if (!state) {
+        sayReports(reportsRead.size ? '' : 'No reports for this part of the map.');
+        return;
+      }
+      reportsRead.set(state.code, state);
+      drawReports();
+      sayReports(describeReading(state));
+    } catch (error) {
+      if (!current()) return;
+      console.error('Route planner: could not read the autumn colour reports', error);
+      sayReports('tenki.jp could not be read. It is tried again when the map moves.', true);
+    }
+  }
+
+  function applyReports() {
+    reportsToggle.checked = choices.autumnReports;
+    reportsKey.hidden = reportsCredit.hidden = !choices.autumnReports;
+    if (!reportsShown()) {
+      reportsTurn += 1;
+      clearTimeout(reportsTimer);
+      if (onMap.reports.length) {
+        onMap.reports = [];
+        sendLayers();
+      }
+      sayReports(choices.autumn && choices.autumnReports ? 'The reports are today’s. Press Today to see them.' : '');
+      return;
+    }
+    if (reportsRead.size) drawReports();
+    readReports();
+  }
+
+  reportsToggle.addEventListener('change', () => {
+    choices.autumnReports = reportsToggle.checked;
+    saveChoices();
+    applyReports();
+  });
 
   // ------------------------------------------------------------ switching
 
@@ -728,6 +871,8 @@ export async function startLayers({ pmtiles }) {
     section.detail.hidden = !on;
     section.problem.hidden = true;
     setOpen(choices.open);
+    // The reports come and go with the autumn layer, and do not wait for its own data.
+    if (key === 'autumn') applyReports();
     if (!on) {
       onMap[key] = [];
       sendLayers();
@@ -787,6 +932,18 @@ export async function startLayers({ pmtiles }) {
       if (spot.kind) tip.append(element('span', null, spot.kind));
       tip.append(element('div', null, `${spot.stageLabel} on ${aboutDay(time)}`));
       for (const line of spot.lines) tip.append(element('div', null, line));
+    } else if (feature.layer === REPORTS_LAYER) {
+      const spot = reportSpots().find((one) => one.id === feature.properties?.id);
+      if (!spot) {
+        tip.hidden = true;
+        return;
+      }
+      const report = describeReport(spot, { issued: spot.state.issued, read: spot.state.read, site: spot.state.site });
+      tip.append(element('strong', null, report.title));
+      if (report.city) tip.append(element('span', null, report.city));
+      tip.append(element('div', null, `${report.status} (${report.word})`));
+      tip.append(element('div', null, `${report.when} by the place itself, on tenki.jp`));
+      if (report.usual) tip.append(element('div', null, report.usual));
     } else if (feature.layer === SHOPS_LAYER) {
       const shop = describeShop(feature.properties);
       tip.append(element('strong', null, shop.title));
@@ -872,11 +1029,19 @@ export async function startLayers({ pmtiles }) {
       case 'spot':
         if ([message.lat, message.lng, message.x, message.y].every(Number.isFinite)) showSpot(message);
         break;
-      case 'view':
-        closeSpot();
-        zoom = typeof message.zoom === 'number' ? message.zoom : null;
+      case 'view': {
+        const next = typeof message.zoom === 'number' ? message.zoom : null;
+        // The message also comes when the middle of the map moves a tenth of a degree; the links stay for that.
+        if (next !== zoom) closeSpot();
+        zoom = next;
+        centre = Number.isFinite(message.lng) && Number.isFinite(message.lat) ? { lon: message.lng, lat: message.lat } : null;
         showHints();
+        if (reportsShown()) {
+          clearTimeout(reportsTimer);
+          reportsTimer = setTimeout(readReports, REPORTS_SETTLE_MS);
+        }
         break;
+      }
       case 'hover':
         {
           // The top one that is really drawn: seasons spots out of season are see-through when zoomed out.
@@ -906,5 +1071,8 @@ export async function startLayers({ pmtiles }) {
   // The page's script may have started first, or not yet.
   toPage({ op: 'hello' });
   for (const key of Object.keys(sections)) sections[key].toggle.checked = choices[key];
+  reportsToggle.checked = choices.autumnReports;
+  reportsKey.hidden = reportsCredit.hidden = !choices.autumnReports;
+  reportsNote.hidden = true;
   setOpen(choices.open);
 }

@@ -82,7 +82,14 @@ const rainForecast = Array.from({ length: 12 }, (_, i) => ({
   elements: ['hrpns', 'hrpns_nd'],
 }));
 /** How often the stand-in data hosts were asked, for the tests to read. */
-export const requests = { traffic: 0, rain: { lists: 0, tiles: 0, odd: 0, slow: 0 }, osmAgents: [], shops: 0, seasons: { spots: 0, dates: 0 } };
+export const requests = {
+  traffic: 0,
+  rain: { lists: 0, tiles: 0, odd: 0, slow: 0 },
+  osmAgents: [],
+  shops: 0,
+  seasons: { spots: 0, dates: 0 },
+  reports: { listings: 0, places: 0, searches: 0, reverse: 0 },
+};
 
 // A stand-in for the shops data file: a few made-up places around the test
 // route, put through the same code that builds the real file. The 7-Eleven
@@ -126,6 +133,54 @@ for (const spot of seasonsBuilt.spots) {
   // The cherry trees on the hill are 600 m above the city the dates come from.
   spot[3] = seasonsHeights[spot[7]] ?? (spot[2] === 0 ? 630 : 30);
 }
+// Stand-ins for tenki.jp's autumn colour pages for Saitama, where the test
+// route is, and for the two lookups of the Geospatial Information Authority.
+// Made-up places, in the layout the real pages had on 1 December 2026 (as
+// the review of the change found them, live): in each link to a place the
+// photo's description comes first, then the name, the town and the state
+// as a picture and a word; 20 places a page; and on page 1 a script that
+// draws the listing's map, with tenki.jp's own position for each place.
+// Three places: 長瀞 on the map (exactly on the route's start, where a test
+// can click it), 三峯神社 not on the map but with an address the lookup
+// knows, and 中津峡 on neither. A place of the next prefecture is on the
+// map too, as on the real pages, and must not be taken for Saitama's.
+const reportPlaces = [
+  { id: 90001, name: '長瀞', city: '長瀞町', state: '紅葉見頃', usual: '11月上旬～11月下旬', address: '秩父郡長瀞町長瀞', at: [139.0855, 35.9917], mapped: true },
+  { id: 90002, name: '三峯神社', city: '秩父市', state: '色あせ始め', usual: '10月下旬～11月上旬', address: '〒369-1902 秩父市三峰298-1', at: [139.16, 36.005], mapped: false },
+  { id: 90003, name: '中津峡', city: '秩父市', state: '落葉', usual: '10月下旬', address: '', at: null, mapped: false },
+];
+/** The places of the stand-in pages, for the tests to compare with. */
+export const reportSpots = reportPlaces.map(({ id, name, state, at }) => ({ id: String(id), name, state, at }));
+const reportEntry = (place) => `<li><a href="/kouyou/3/14/${place.id}.html"><img src="/photo/${place.id}.jpg" alt="${place.name}">
+  <p class="name">${place.name}<span>${place.city}</span><img src="/images/kouyou/state.png" alt="${place.state}">${place.state}</p>
+  <p class="bloom-expectation">例年の見頃：${place.usual}</p><p>渓谷の両岸が色づき始めます…</p><p>今週末 12/05 ( 土 ) 晴</p></a></li>`;
+const mapEntry = (id, [lon, lat], path, name, state) =>
+  `spot_entries.push({'id':${id},'lat':${lat},'lon':${lon},'rank':1,'popup':'<div class="clearfix"><div class="map-point-kouyou-name"><a href="${path}">${name}</a></div><div class="map-point-kouyou-info"><span class="map-point-kouyou-telop">紅葉見頃情報：${state}</span><br><span class="map-point-kouyou-kind">紅葉の情報：モミジ</span></div></div>'});`;
+const reportMap = [
+  'var spot_entries = [];',
+  ...reportPlaces.filter((one) => one.mapped).map((one) => mapEntry(one.id, one.at, `/kouyou/3/14/${one.id}.html`, one.name, one.state)),
+  mapEntry(90009, [139.12, 35.95], '/kouyou/3/16/90009.html', '隣の都の渓谷', '紅葉見頃'),
+].join('\n');
+const reportListing = (places, page) => {
+  const now = new Date(Date.now() + 9 * 3600000);
+  const day = String(now.getUTCDate()).padStart(2, '0');
+  const datetime = `${now.toISOString().slice(0, 10)}T15:00:00+09:00`;
+  const first = reportPlaces[0];
+  const second = reportPlaces[1];
+  return `<!doctype html><html><head><meta charset="utf-8"><title>埼玉県の紅葉見頃時期・天気情報 2026 - tenki.jp</title>${page === 1 ? `<script>${reportMap}</script>` : ''}</head><body>
+<h1>埼玉県の紅葉見頃時期・天気情報 2026</h1><h2>埼玉県の紅葉見頃時期・天気情報 2026<time datetime="${datetime}">${day}日15:00発表</time></h2>
+${
+  page === 1
+    ? `<ul class="popular"><li><a href="https://tenki.jp/kouyou/3/14/${first.id}.html"><img src="/photo/${first.id}.jpg" alt="${first.name}"><img alt="${first.state}" src="s.png">${first.state} ${first.name}<span class="pref">${first.city}</span></a></li></ul>
+<ol class="pc-kouyou-ranking-1"><li><a href="/kouyou/3/14/${second.id}.html"><img src="/photo/${second.id}.jpg" alt="${second.name}"> 2位 ${second.name} 埼玉県 <img alt="${second.state}" src="s.png">${second.state}</a></li></ol>`
+    : ''
+}
+<ul class="list">${places.map(reportEntry).join('')}</ul>
+<p>&lt;&lt; <a href="/kouyou/3/14/">1</a> <a href="/kouyou/3/14/page-2.html">2</a></p><h2>今日の天気(埼玉県) <time datetime="${now.toISOString().slice(0, 10)}T19:00:00+09:00">${day}日19:00発表</time></h2></body></html>`;
+};
+const reportPlacePage = (place) => `<!doctype html><html><head><meta charset="utf-8"><title>${place.name}の紅葉 - tenki.jp</title></head><body><h1>${place.name}</h1>
+<table><tr><th>現在の紅葉</th><td>${place.state}</td></tr><tr><th>住所</th><td>${place.address}</td></tr><tr><th>電車アクセス</th><td>駅から徒歩10分</td></tr></table></body></html>`;
+
 /** How many spots the stand-in file holds. */
 export const seasonsSpotCount = seasonsBuilt.spots.length;
 const seasonsSpots = JSON.stringify(seasonsBuilt);
@@ -232,6 +287,32 @@ export const server = http.createServer((req, res) => {
   } else if (url.pathname === '/seasons-dates-japan.json') {
     requests.seasons.dates++;
     res.writeHead(200, { 'content-type': 'application/json' }).end(seasonsDates);
+  } else if (url.pathname.startsWith('/tenki/kouyou/')) {
+    // No CORS headers: read through the extension's own permissions.
+    const html = (body) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(body);
+    const placePage = /^\/tenki\/kouyou\/3\/14\/(\d+)\.html$/.exec(url.pathname);
+    const found = placePage && reportPlaces.find((one) => String(one.id) === placePage[1]);
+    if (url.pathname === '/tenki/kouyou/3/14/') {
+      requests.reports.listings++;
+      html(reportListing(reportPlaces.slice(0, 2), 1));
+    } else if (url.pathname === '/tenki/kouyou/3/14/page-2.html') {
+      requests.reports.listings++;
+      html(reportListing(reportPlaces.slice(2), 2));
+    } else if (found) {
+      requests.reports.places++;
+      html(reportPlacePage(found));
+    } else {
+      res.writeHead(404).end('not found');
+    }
+  } else if (url.pathname === '/gsi/search') {
+    requests.reports.searches++;
+    const asked = url.searchParams.get('q') ?? '';
+    const found = reportPlaces.find((one) => one.at && asked === `埼玉県${one.address.replace(/^〒\S+\s+/, '')}`);
+    const answer = found ? [{ geometry: { coordinates: found.at, type: 'Point' }, type: 'Feature', properties: { addressCode: '', title: asked } }] : [];
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+  } else if (url.pathname === '/gsi/reverse') {
+    requests.reports.reverse++;
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ results: { muniCd: '11207', lv01Nm: '大宮' } }));
   } else if (url.pathname === '/notes.txt') {
     res.writeHead(200, {
       'content-type': 'text/plain',

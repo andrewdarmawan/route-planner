@@ -606,6 +606,95 @@ try {
     await context.unroute('https://shop.example/**');
   });
 
+  await step('with reports switched on, the autumn layer shows what the places near the middle of the map report today', async () => {
+    const page = await openViewer();
+    await page.evaluate(
+      async ([site]) => {
+        localStorage.setItem('seasons-spots-url', `${site}seasons-spots-japan.json`);
+        localStorage.setItem('seasons-dates-url', `${site}seasons-dates-japan.json`);
+        // Stand-ins for tenki.jp and the two lookups.
+        localStorage.setItem('reports-url', `${site}tenki`);
+        localStorage.setItem('geocoder-url', `${site}gsi/search`);
+        localStorage.setItem('reverse-geocoder-url', `${site}gsi/reverse`);
+        await chrome.storage.local.remove('autumnReports');
+      },
+      [site],
+    );
+    await page.reload();
+    try {
+      await openFixture(page);
+      const before = { ...requests.reports };
+      const since = () => Object.fromEntries(Object.entries(requests.reports).map(([key, value]) => [key, value - before[key]]));
+      await page.click('#autumn-toggle');
+      await page.waitForSelector('body[data-autumn="on"]', { timeout: 10000 });
+      assert.equal(await page.locator('#autumn-reports-toggle').isChecked(), false, 'the reports start switched off');
+      await sleep(1500);
+      assert.deepEqual(since(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read before the reports were switched on');
+
+      // Switched on: the prefecture in the middle of the map is asked for, its
+      // two listing pages are read. The place on tenki.jp's map needs nothing
+      // more; the two that are not have their own page read once, and the one
+      // with an address is looked up.
+      await page.click('#autumn-reports-toggle');
+      await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 30000 });
+      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
+      assert.equal(await data(page, 'autumnReportsPlaced'), '2');
+      await until(async () => Number(await data(page, 'autumnReportsDrawn')) === 2, 'the reports never reached the map');
+      assert.match(await page.locator('#autumn-reports-note').innerText(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
+      assert.equal(await page.locator('#autumn-reports-list li').count(), 5);
+      assert.match(await page.locator('.maplibregl-ctrl-attrib').innerText(), /tenki\.jp（日本気象協会）[\s\S]*国土地理院 住所検索/);
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-autumn-reports.png') });
+
+      // The first place is on the route's start: a click says what it reported, and links to its page.
+      const start = await page.locator('.marker-start').boundingBox();
+      const clickStart = () => page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+      await clickStart();
+      const popup = page.locator('.spot-popup .report-popup');
+      await popup.waitFor({ timeout: 5000 });
+      assert.match(
+        await popup.innerText(),
+        /長瀞[\s\S]*長瀞町[\s\S]*At its best \(紅葉見頃\)[\s\S]*Usually at its best 11月上旬～11月下旬[\s\S]*Reported \d{1,2} [A-Z][a-z]{2}, 15:00 by the place itself, on tenki\.jp\./,
+      );
+      assert.equal(await popup.locator('a').getAttribute('href'), `${site}tenki/kouyou/3/14/90001.html`);
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-autumn-report-popup.png') });
+
+      // The reports are today's: another day takes them, and their popup, off the map.
+      await page.fill('#autumn-day', '2026-11-22');
+      await page.waitForSelector('body[data-autumn-reports="off"]', { timeout: 5000 });
+      assert.equal(await page.locator('.spot-popup').count(), 0);
+      assert.match(await page.locator('#autumn-reports-note').innerText(), /Press Today/);
+      await clickStart();
+      await sleep(700);
+      assert.equal(await page.locator('.report-popup').count(), 0, 'a hidden report still answered a click');
+      await page.keyboard.press('Escape');
+      // Back to today: they return, from what was read, with nothing asked again.
+      await page.click('#autumn-today');
+      await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 10000 });
+      await until(async () => Number(await data(page, 'autumnReportsDrawn')) === 2, 'the reports did not come back');
+      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
+
+      // The choice is kept, and so is what was read: a new visit asks tenki.jp nothing.
+      await page.reload();
+      await openFixture(page);
+      await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 20000 });
+      assert.equal(await page.locator('#autumn-reports-toggle').isChecked(), true);
+      assert.equal(await data(page, 'autumnReportsPlaced'), '2');
+      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
+
+      // Switched off, they leave the map and the credits.
+      await page.click('#autumn-reports-toggle');
+      await page.waitForSelector('body[data-autumn-reports="off"]', { timeout: 5000 });
+      await until(async () => !/tenki\.jp/.test(await page.locator('.maplibregl-ctrl-attrib').innerText()), 'the credit stayed after the reports were switched off');
+      assert.equal(await page.locator('#autumn-reports-list').isVisible(), false);
+    } finally {
+      await page.evaluate(async () => {
+        for (const key of ['seasons-spots-url', 'seasons-dates-url', 'reports-url', 'geocoder-url', 'reverse-geocoder-url', 'autumn', 'autumn-reports']) localStorage.removeItem(key);
+        await chrome.storage.local.remove('autumnReports');
+      });
+    }
+    await page.close();
+  });
+
   await step('the layers on a Strava map page: shops, traffic, blossom, autumn colours and rain, read through the extension', async () => {
     // Strava's map page stands in at its own address, with the add-on map
     // its real page offers. The layers' data comes from the test website,
@@ -627,9 +716,15 @@ try {
         shops: `${site}shops-japan.json`,
         seasonsSpots: `${site}seasons-spots-japan.json`,
         seasonsDates: `${site}seasons-dates-japan.json`,
+        reports: `${site}tenki`,
+        geocoder: `${site}gsi/search`,
+        reverseGeocoder: `${site}gsi/reverse`,
       },
     );
+    await worker.evaluate(() => chrome.storage.local.remove('autumnReports'));
     const before = { shops: requests.shops, traffic: requests.traffic, rainTiles: requests.rain.tiles };
+    const reportsBefore = { ...requests.reports };
+    const reportsSince = () => Object.fromEntries(Object.entries(requests.reports).map(([key, value]) => [key, value - reportsBefore[key]]));
     const strava = await context.newPage();
     lastPage = strava;
     const onMap = () =>
@@ -645,6 +740,7 @@ try {
           roads: count('route-planner-traffic-roads'),
           blossom: count('route-planner-blossom'),
           autumn: count('route-planner-autumn'),
+          reports: count('route-planner-autumn-reports'),
           rainTiles: map.getSource('route-planner-rain')?.tiles?.[0] ?? null,
         };
       });
@@ -696,9 +792,43 @@ try {
       await until(async () => (await onMap())?.autumn > 0, 'no autumn spots reached the map');
       const autumn = panel.locator('section', { hasText: 'Autumn colours' });
       await autumn.locator('input[type=date]').fill('2026-11-22');
-      await until(async () => /^1 at their best/.test((await autumn.locator('li small').last().textContent()) ?? ''), 'the day did not change the autumn spots');
+      await until(async () => /^1 at their best/.test((await autumn.locator('ul').first().locator('li small').last().textContent()) ?? ''), 'the day did not change the autumn spots');
       assert.match((await blossom.locator('li small').first().textContent()) ?? '', /^2 in full bloom/);
       assert.deepEqual(requests.seasons, { spots: seasonsBefore.spots + 1, dates: seasonsBefore.dates + 1 });
+
+      // What the places report today, from tenki.jp: off until asked for, and
+      // only for today. The pages are read through the background script.
+      const reportsSwitch = autumn.getByLabel('What the places report today');
+      assert.equal(await reportsSwitch.isChecked(), false, 'the reports start switched off');
+      await reportsSwitch.check();
+      await until(async () => /Press Today/.test((await autumn.locator('p[role=status]').last().textContent()) ?? ''), 'the reports did not say they are only for today');
+      await sleep(1500);
+      assert.deepEqual(reportsSince(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read while the reports could not show');
+      assert.equal((await onMap()).reports, -1);
+      await autumn.locator('button', { hasText: 'Today' }).click();
+      await until(async () => (await onMap())?.reports === 2, 'the reports never reached the map', 40000);
+      await until(async () => /could not be found/.test((await autumn.locator('p[role=status]').last().textContent()) ?? ''), 'the reading never finished', 20000);
+      assert.match(await autumn.locator('p[role=status]').last().textContent(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
+      assert.deepEqual(reportsSince(), { listings: 2, places: 2, searches: 1, reverse: 1 });
+      assert.match((await autumn.locator('.credit').allTextContents()).join(' '), /tenki\.jp（日本気象協会）[\s\S]*国土地理院 住所検索/);
+      // The mouse over a place says what it reported. The place is under the open panel: close that first.
+      {
+        await opener.click();
+        const at = await strava.evaluate(() => {
+          const map = window.strava.maps.getMap();
+          const p = map.project([139.16, 36.005]);
+          const r = map.getContainer().getBoundingClientRect();
+          return { x: r.left + p.x, y: r.top + p.y };
+        });
+        await strava.mouse.move(at.x - 30, at.y - 30);
+        await strava.mouse.move(at.x, at.y, { steps: 3 });
+        const tip = panel.locator('.tip');
+        await tip.waitFor({ state: 'visible', timeout: 5000 });
+        assert.match(await tip.textContent(), /三峯神社秩父市Starting to fade \(色あせ始め\)Reported \d{1,2} [A-Z][a-z]{2}, 15:00 by the place itself, on tenki\.jpUsually at its best 10月下旬～11月上旬/);
+        await strava.screenshot({ path: join(artifacts, 'chrome-strava-autumn-reports.png') });
+        await strava.mouse.move(at.x - 60, at.y - 60);
+        await opener.click();
+      }
 
       await panel.getByLabel('Rain radar').check();
       await until(async () => requests.rain.tiles > before.rainTiles && (await onMap())?.rainTiles, 'no rain pictures were asked for');
@@ -707,8 +837,8 @@ try {
       const ours = state.layers.filter((id) => id.startsWith('route-planner-'));
       assert.equal(ours[0], 'route-planner-rain');
       assert.equal(ours.at(-1), 'route-planner-shops');
-      assert.equal(ours.at(-2), 'route-planner-autumn');
-      assert.equal(ours.at(-3), 'route-planner-blossom');
+      // The reports over the estimates they stand beside.
+      assert.deepEqual(ours.slice(-5, -1), ['route-planner-blossom', 'route-planner-autumn', 'route-planner-autumn-reports-halo', 'route-planner-autumn-reports']);
       assert.match(state.rainTiles, new RegExp(`^routeplanner://rain/\\d{14}/${jmaTime(rainNow)}/`));
       const slider = panel.getByLabel('Rain picture time');
       await slider.fill(await slider.getAttribute('max'));
@@ -777,6 +907,9 @@ try {
         const s = await onMap();
         return s && s.shops > 0 && s.roads > 0 && s.blossom > 0 && s.autumn > 0 && s.rainTiles;
       }, 'the layers did not come back after a reload');
+      // The reports too (the autumn day is today again), from what was kept: tenki.jp is asked nothing.
+      await until(async () => (await onMap())?.reports === 2, 'the reports did not come back after a reload');
+      assert.deepEqual(reportsSince(), { listings: 2, places: 2, searches: 1, reverse: 1 });
 
       // Switched off, they leave the map.
       await panel.getByLabel('Shops').uncheck();
@@ -810,7 +943,7 @@ try {
       );
       assert.match(answer.error, /Not a layer tile address/);
     } finally {
-      await worker.evaluate(() => chrome.storage.local.remove(['stravaLayerUrls', 'stravaLayers'])).catch(() => {});
+      await worker.evaluate(() => chrome.storage.local.remove(['stravaLayerUrls', 'stravaLayers', 'autumnReports'])).catch(() => {});
       await strava.close();
       await context.unroute('https://www.strava.com/**');
     }
