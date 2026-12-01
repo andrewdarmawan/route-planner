@@ -5,7 +5,7 @@
 // screen, which viewer.js shows through body[data-route] and the ?id= in the
 // address.
 
-import { ext, hasStorage } from '../lib/store.js';
+import { ask, hasStorage } from '../lib/store.js';
 
 const button = document.getElementById('open-in-strava');
 
@@ -39,7 +39,7 @@ if (button && hasStorage) {
         id = currentRouteId();
       }
       if (!id) throw new Error('The route has not been saved yet');
-      await ext.runtime.sendMessage({ type: 'open-in-strava', id });
+      await ask({ type: 'open-in-strava', id });
     } catch (error) {
       console.error('Could not open the route in Strava', error);
       showProblem('This route could not be sent to Strava. Open the file again and retry.');

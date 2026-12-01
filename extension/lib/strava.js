@@ -12,6 +12,7 @@
 // reports it loaded, so a route builder that first asks for a sign-in gets it
 // after the sign-in; once loaded, a reload does not load it again.
 
+import { answerMessages } from './messages.js';
 import { ext, loadRoute } from './store.js';
 
 export const ROUTE_BUILDER = 'https://www.strava.com/maps/create';
@@ -72,7 +73,7 @@ export async function finishHandoff(sender) {
 
 /** Answer the viewer's and Strava pages' messages about handoffs. */
 export function listenForStravaHandoffs({ fromOwnPage }) {
-  ext.runtime.onMessage.addListener((message, sender) => {
+  answerMessages((message, sender) => {
     switch (message?.type) {
       case 'open-in-strava':
         if (!fromOwnPage(sender) || typeof message.id !== 'string') return undefined;

@@ -1,10 +1,14 @@
 // Watches downloads. When a .gpx file finishes downloading, it gets the
 // file's contents and opens the viewer on it.
 //
-// Firefox does not let an extension read a downloaded file from disk, so the
+// It runs as a background page in Firefox and as a service worker in Chrome,
+// which stops when idle: everything it needs to remember is in storage, and
+// every listener is added as the script starts.
+//
+// Browsers do not let an extension read a downloaded file from disk, so the
 // contents come from one of three places:
 //   - blob: URLs  -> captured in the page by content/blob-hook.js
-//   - data: URLs  -> decoded directly
+//   - data: URLs  -> decoded directly (Firefox; Chrome cuts them short)
 //   - http(s)     -> fetched again with the browser's cookies
 // If none of those works, the viewer opens and asks for the file to be
 // dropped in.
@@ -13,10 +17,12 @@
 // pages send their saves here (see lib/store.js).
 
 import { clearCaptures, findCapture, MAX_CAPTURE_CHARS, rememberCapture } from './lib/captures.js';
+import { answerMessages } from './lib/messages.js';
+import { identifyToOsm } from './lib/osm-identity.js';
 import { describeRoute, saveRoute, sweepRoutes } from './lib/routes.js';
 import { baseName, ext, getAutoOpen, MAX_GPX_BYTES } from './lib/store.js';
 import { listenForStravaHandoffs } from './lib/strava.js';
-import { decodeGpxBytes, looksLikeGpx } from './viewer/gpx.js';
+import { decodeGpxBytes, endsLikeGpx, looksLikeGpx } from './viewer/gpx.js';
 
 const VIEWER = 'viewer/index.html';
 const OWN_PAGES = ext.runtime.getURL('');
@@ -60,7 +66,7 @@ async function captureFromPage(message, sender) {
   await rememberCapture(url, text);
 }
 
-ext.runtime.onMessage.addListener((message, sender) => {
+answerMessages((message, sender) => {
   switch (message?.type) {
     case 'gpx-blob':
       captureFromPage(message, sender).catch((error) => console.error('Could not keep GPX blob', error));
@@ -107,7 +113,14 @@ async function fetchText(url) {
 async function readDownload(item) {
   const url = item.url ?? '';
   if (url.startsWith('blob:')) return findCapture(url);
-  if (/^(data|https?):/i.test(url)) return fetchText(url);
+  if (/^https?:/i.test(url)) return fetchText(url);
+  if (/^data:/i.test(url)) {
+    // Chrome reports only the first 8,192 characters of a data: URL, so all
+    // but the smallest files arrive cut short. Part of a route must not be
+    // shown as the whole of it.
+    const text = await fetchText(url);
+    return text && endsLikeGpx(text) ? text : null;
+  }
   return null;
 }
 
@@ -140,30 +153,8 @@ ext.downloads.onChanged.addListener((delta) => {
   handleFinishedDownload(delta.id).catch((error) => console.error('Could not open GPX download', error));
 });
 
-// ------------------------------------------- identifying the viewer to OSM
-
-// OpenStreetMap's tile servers refuse requests they cannot attribute to an
-// app. Web pages are identified by their Referer, but an extension page has
-// none, so its requests are answered with "403 Access blocked". The tile
-// usage policy asks apps without a Referer to send a User-Agent that names
-// the app and a contact address, which is what this does. It applies only to
-// requests made by this extension's own pages; OpenStreetMap tiles loaded by
-// websites are left alone.
-// https://operations.osmfoundation.org/policies/tiles/
-const OSM_TILES = ['https://tile.openstreetmap.org/*'];
-const APP_USER_AGENT = `RoutePlannerTools/${ext.runtime.getManifest().version} (+https://github.com/andrewdarmawan/route-planner)`;
-
-ext.webRequest.onBeforeSendHeaders.addListener(
-  (details) => {
-    const from = details.originUrl ?? details.documentUrl ?? '';
-    if (!from.startsWith(OWN_PAGES)) return {};
-    const requestHeaders = details.requestHeaders.filter((h) => h.name.toLowerCase() !== 'user-agent');
-    requestHeaders.push({ name: 'User-Agent', value: APP_USER_AGENT });
-    return { requestHeaders };
-  },
-  { urls: OSM_TILES },
-  ['blocking', 'requestHeaders'],
-);
+// Tile requests from the viewer name this app to OpenStreetMap.
+identifyToOsm({ ownPages: OWN_PAGES }).catch((error) => console.error('Could not set the OpenStreetMap User-Agent', error));
 
 ext.action.onClicked.addListener(() => {
   ext.tabs.create({ url: ext.runtime.getURL(VIEWER) });

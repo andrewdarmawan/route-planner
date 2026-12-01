@@ -513,7 +513,7 @@ async function showDownload() {
   } else {
     $('show-file').hidden = true;
     $('empty-show').hidden = true;
-    toast('That download is no longer in Firefox\'s list.');
+    toast('That download is no longer in the browser\'s list.');
   }
 }
 

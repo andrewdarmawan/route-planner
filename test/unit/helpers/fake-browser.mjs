@@ -112,10 +112,25 @@ export function installFakeBrowser({ sessionQuotaBytes } = {}) {
       downloads.clear();
       tabs.length = 0;
     },
-    /** Deliver a message the way the browser would, and return the reply. */
+    /**
+     * Deliver a message the way the browser would, and return what the page
+     * that sent it ends up with: undefined when no listener takes it, or a
+     * promise of the answer, opened from its envelope as `ask` in
+     * lib/store.js does.
+     */
     send(message, sender) {
-      const replies = fake.runtime.onMessage.listeners.map((fn) => fn(message, sender));
-      return replies.find((r) => r !== undefined);
+      let taken = false;
+      const envelope = new Promise((resolve) => {
+        for (const fn of fake.runtime.onMessage.listeners) {
+          // Chrome ignores a returned promise; only `true` keeps the line open.
+          if (fn(message, sender, resolve) === true) taken = true;
+        }
+      });
+      if (!taken) return undefined;
+      return envelope.then((reply) => {
+        if (reply?.ok !== true) throw new Error(reply?.error ?? 'no answer');
+        return reply.value;
+      });
     },
     /** Report tab `id` as closed. */
     closeTab(id) {

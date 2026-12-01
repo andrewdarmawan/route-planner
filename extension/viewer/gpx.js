@@ -12,6 +12,16 @@ export function looksLikeGpx(text) {
 }
 
 /**
+ * True when the text also ends the way a whole GPX file does: with the
+ * closing tag, then at most blank space and comments.
+ */
+export function endsLikeGpx(text) {
+  if (typeof text !== 'string') return false;
+  const end = text.slice(-4096).replace(/(?:\s|<!--[\s\S]*?-->)+$/, '');
+  return /<\/gpx\s*>$/i.test(end);
+}
+
+/**
  * Decode a GPX file's bytes using the encoding its XML declaration names.
  *
  * Most files are UTF-8, but Japanese tools still write Shift_JIS and EUC-JP,
@@ -180,7 +190,11 @@ export function parseGpx(text, Parser = globalThis.DOMParser) {
     throw new GpxError('This GPX file could not be read. It may be damaged.');
   }
   const root = doc?.documentElement;
-  if (!root || root.localName !== 'gpx') {
+  // A file that breaks off or is not well formed. Firefox answers with a
+  // document that is only the error; Chrome keeps what it read so far and
+  // adds the error to it, which would otherwise draw part of a route as if
+  // it were all of it.
+  if (!root || root.localName !== 'gpx' || doc.getElementsByTagName('parsererror').length > 0) {
     throw new GpxError('This GPX file could not be read. It may be damaged.');
   }
 
