@@ -1,15 +1,20 @@
-# Builds the data file for the viewer's shops layer from OpenStreetMap and
-# puts it on the `data` branch, where the viewer downloads it from.
+# Builds two data files for the viewer from OpenStreetMap and puts them on the
+# `data` branch, where the viewer downloads them from:
+#
+#   shops-japan.json           the shops layer (extension/viewer/shops.js)
+#   seasons-spots-japan.json   where the cherry, ginkgo and maple trees are,
+#                              for the seasons layer (extension/viewer/seasons.js)
 #
 # It takes a daily extract of Japan (OpenStreetMap France's, or Geofabrik's),
 # which is what OpenStreetMap asks bulk users to use instead of its live
-# servers, keeps the kinds of place listed in extension/viewer/shops.js, and
-# writes one small file.
+# servers, keeps the kinds of place the two layers show, and writes two small
+# files. The seasons layer's other file, the dates, is built each day by
+# seasons-dates.yml.
 #
 # On a pull request it only builds, so a change to the lists can be checked
-# before it is merged. The file is published from the main branch only.
+# before it is merged. The files are published from the main branch only.
 
-name: Shops data
+name: Shops and seasons data
 
 on:
   schedule:
@@ -20,12 +25,20 @@ on:
     branches: [main]
     paths:
       - 'scripts/shops/**'
+      - 'scripts/seasons/build.mjs'
+      - 'scripts/seasons/spots.mjs'
+      - 'scripts/seasons/elevation.mjs'
       - 'extension/viewer/shops.js'
+      - 'extension/viewer/seasons.js'
       - '.github/workflows/shops-data.yml'
   pull_request:
     paths:
       - 'scripts/shops/**'
+      - 'scripts/seasons/build.mjs'
+      - 'scripts/seasons/spots.mjs'
+      - 'scripts/seasons/elevation.mjs'
       - 'extension/viewer/shops.js'
+      - 'extension/viewer/seasons.js'
       - '.github/workflows/shops-data.yml'
 
 permissions:
@@ -73,62 +86,107 @@ jobs:
           osmium tags-filter japan.osm.pbf $(node scripts/shops/build.mjs filters) -o places.osm.pbf
           osmium export places.osm.pbf -f geojsonseq --add-unique-id=type_id -o places.geojsonseq
 
-      - name: Write the data file
+      - name: See how recent the data is
+        # From the file's header where the extract says, otherwise from the
+        # newest object in it (which reads it all).
+        run: |
+          osm="$(osmium fileinfo -g header.option.osmosis_replication_timestamp japan.osm.pbf 2>/dev/null || true)"
+          [ -n "$osm" ] || osm="$(osmium fileinfo -e -g data.timestamp.last japan.osm.pbf)"
+          echo "OpenStreetMap data up to $osm"
+          echo "OSM_TIME=$osm" >> "$GITHUB_ENV"
+
+      - name: Write the shops file
         # The minimums stop a broken extract from replacing a good file. They
         # are well under the real numbers: Japan has more than 50,000
         # convenience stores and about 1,200 michi-no-eki.
         run: |
           set -o pipefail
           mkdir out
-          # How recent the data is: from the file's header where the extract
-          # says, otherwise from the newest object in it (which reads it all).
-          osm="$(osmium fileinfo -g header.option.osmosis_replication_timestamp japan.osm.pbf 2>/dev/null || true)"
-          [ -n "$osm" ] || osm="$(osmium fileinfo -e -g data.timestamp.last japan.osm.pbf)"
-          echo "OpenStreetMap data up to $osm"
           node scripts/shops/build.mjs convert places.geojsonseq out/shops-japan.json \
-            --osm "$osm" \
+            --osm "$OSM_TIME" \
             --min seven=8000 --min familymart=6000 --min lawson=5000 --min michi_no_eki=200 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the trees, parks and sights the seasons layer looks at
+        run: |
+          osmium tags-filter japan.osm.pbf $(node scripts/seasons/build.mjs filters) -o trees.osm.pbf
+          osmium export trees.osm.pbf -f geojsonseq --add-unique-id=type_id -o trees.geojsonseq
+          ls -l trees.osm.pbf trees.geojsonseq
+
+      - name: Write the seasons spots file
+        # Heights come from the Geospatial Information Authority's elevation
+        # tiles. Ones already in the published file are reused, so only new
+        # spots are asked for. If the tiles cannot be read the file is still
+        # written, without heights, and the run shows a warning.
+        run: |
+          set -o pipefail
+          curl --fail --silent --show-error --location --output earlier-spots.json \
+            "https://raw.githubusercontent.com/${{ github.repository }}/data/seasons-spots-japan.json" \
+            || echo "No spots file published yet."
+          node scripts/seasons/build.mjs spots trees.geojsonseq out/seasons-spots-japan.json \
+            --osm "$OSM_TIME" --heights-from earlier-spots.json \
+            --min sakura=200 --min ginkgo=30 --min maple=20 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: shops-japan
-          path: out/shops-japan.json
+          name: map-data
+          path: out/*.json
           retention-days: 14
 
   publish:
-    # From the main branch only: a pull request builds the file but cannot replace the published one.
+    # From the main branch only: a pull request builds the files but cannot replace the published ones.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    # One at a time with seasons-dates.yml, which puts its own file on the same branch.
+    concurrency:
+      group: data-branch
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: shops-japan
+          name: map-data
           path: out
 
-      - name: Replace the data branch
+      - name: Put the files on the data branch
         # One commit that replaces the last, so the repository does not grow
-        # by a few megabytes every month.
+        # by a few megabytes every month. Files this job does not build (the
+        # seasons dates) are carried over as they are.
         env:
           TOKEN: ${{ github.token }}
         run: |
-          cd out
-          printf '%s\n' \
-            '# Shops data' \
-            '' \
-            '`shops-japan.json` is read by the shops layer of the GPX viewer. It is built from' \
-            'OpenStreetMap by `.github/workflows/shops-data.yml` on the main branch, and this' \
-            'branch is replaced each time that runs.' \
-            '' \
-            'The data is © OpenStreetMap contributors, available under the Open Database License:' \
-            'https://www.openstreetmap.org/copyright' > README.md
+          set -euo pipefail
+          remote="https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          mkdir site
+          cd site
           git init --quiet --initial-branch=data
+          if git ls-remote --exit-code --heads "$remote" data > /dev/null; then
+            git fetch --quiet --depth 1 "$remote" data
+            git archive FETCH_HEAD | tar -x
+          fi
+          cp ../out/*.json .
+          printf '%s\n' \
+            '# Data for the GPX viewer' \
+            '' \
+            'Read by the viewer, built by the workflows in `.github/workflows` on the main branch.' \
+            'This branch is one commit, replaced each time a workflow has something new.' \
+            '' \
+            '- `shops-japan.json`: convenience stores and michi-no-eki, from OpenStreetMap.' \
+            '- `seasons-spots-japan.json`: where cherry, ginkgo and maple trees are, from OpenStreetMap,' \
+            '  with heights from the elevation tiles of the Geospatial Information Authority of Japan' \
+            '  (出典：国土地理院 標高タイルを加工して作成).' \
+            '- `seasons-dates-japan.json`: usual and observed dates of cherry blossom and autumn leaves' \
+            '  in 58 cities (出典：気象庁ホームページ「生物季節観測の情報」' \
+            '  https://www.data.jma.go.jp/sakura/data/index.html を加工して作成).' \
+            '' \
+            'OpenStreetMap data is © OpenStreetMap contributors, available under the Open Database License:' \
+            'https://www.openstreetmap.org/copyright' > README.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add shops-japan.json README.md
-          git commit --quiet --message "Shops data from OpenStreetMap, $(date -u +%Y-%m-%d)"
-          git push --force "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" data
+          git add --all
+          git commit --quiet --message "Shops and seasons spots from OpenStreetMap, $(date -u +%Y-%m-%d)"
+          git push --force "$remote" data

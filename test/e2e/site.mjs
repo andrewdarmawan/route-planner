@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 
+import { spotsFile } from '../../scripts/seasons/spots.mjs';
 import { shopsFile } from '../../scripts/shops/convert.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -81,7 +82,7 @@ const rainForecast = Array.from({ length: 12 }, (_, i) => ({
   elements: ['hrpns', 'hrpns_nd'],
 }));
 /** How often the stand-in data hosts were asked, for the tests to read. */
-export const requests = { traffic: 0, rain: { lists: 0, tiles: 0, odd: 0, slow: 0 }, osmAgents: [], shops: 0 };
+export const requests = { traffic: 0, rain: { lists: 0, tiles: 0, odd: 0, slow: 0 }, osmAgents: [], shops: 0, seasons: { spots: 0, dates: 0 } };
 
 // A stand-in for the shops data file: a few made-up places around the test
 // route, put through the same code that builds the real file. The 7-Eleven
@@ -100,6 +101,49 @@ const shopsData = JSON.stringify(
     { generated: '2026-12-01T03:17:00Z', osm: '2026-11-30T21:20:00Z' },
   ).file,
 );
+
+// Stand-ins for the two data files of the seasons layer. The spots are
+// made-up trees and places around the test route, put through the same code
+// that builds the real file, then given heights. The named cherry tree sits
+// exactly on the route's start, where a test can click it.
+const seasonsBuilt = spotsFile(
+  [
+    place('n201', 139.0855, 35.9917, { natural: 'tree', name: '試験の一本桜', species: 'Cerasus itosakura' }),
+    // Six cherry trees up a hill: one spot.
+    ...Array.from({ length: 6 }, (_, i) => place(`n${210 + i}`, 139.1201 + i * 0.0001, 35.9901, { natural: 'tree', species: 'Cerasus × yedoensis' })),
+    // Two more by themselves: too few to be a spot.
+    place('n220', 139.13, 36.01, { natural: 'tree', 'species:ja': 'ソメイヨシノ' }),
+    place('n221', 139.1301, 36.01, { natural: 'tree', 'species:ja': 'ソメイヨシノ' }),
+    place('w230', 139.15, 36.0, { leisure: 'park', name: '千本桜公園' }),
+    ...Array.from({ length: 8 }, (_, i) => place(`n${240 + i}`, 139.1401, 35.9701 + i * 0.0001, { natural: 'tree', genus: 'Ginkgo' })),
+    place('n250', 139.17, 35.99, { tourism: 'attraction', name: '紅葉谷' }),
+    place('n251', 139.16, 35.98, { natural: 'tree', species: 'Zelkova serrata' }),
+  ],
+  { generated: '2026-12-01T03:17:00Z', osm: '2026-11-30T21:20:00Z' },
+).file;
+const seasonsHeights = { n201: 30, w230: 30, n250: 430 };
+for (const spot of seasonsBuilt.spots) {
+  // The cherry trees on the hill are 600 m above the city the dates come from.
+  spot[3] = seasonsHeights[spot[7]] ?? (spot[2] === 0 ? 630 : 30);
+}
+/** How many spots the stand-in file holds. */
+export const seasonsSpotCount = seasonsBuilt.spots.length;
+const seasonsSpots = JSON.stringify(seasonsBuilt);
+const seasonsDates = JSON.stringify({
+  format: 1,
+  generated: '2027-03-28T00:40:00Z',
+  kinds: {
+    sakura: {
+      year: 2027,
+      stations: {
+        熊谷: { group: '', first: ['03-28', '2027-03-25'], second: ['04-04', null] },
+        東京: { group: '', first: ['03-24', '2027-03-19'], second: ['03-31', '2027-03-27'] },
+      },
+    },
+    ginkgo: { year: 2026, stations: { 熊谷: { group: '', first: ['11-20', '2026-11-25'], second: ['12-05', null] } } },
+    maple: { year: 2026, stations: { 熊谷: { group: '', first: ['11-28', '2026-11-30'], second: ['12-12', null] } } },
+  },
+});
 
 export const stravaPage = await readFile(join(here, 'site', 'strava.html'));
 export const pageImport = await readFile(join(extensionDir, 'content', 'strava', 'page-import.js'), 'utf8');
@@ -181,6 +225,12 @@ export const server = http.createServer((req, res) => {
     // No CORS headers: read through the extension's own permissions.
     requests.shops++;
     res.writeHead(200, { 'content-type': 'application/json' }).end(shopsData);
+  } else if (url.pathname === '/seasons-spots-japan.json') {
+    requests.seasons.spots++;
+    res.writeHead(200, { 'content-type': 'application/json' }).end(seasonsSpots);
+  } else if (url.pathname === '/seasons-dates-japan.json') {
+    requests.seasons.dates++;
+    res.writeHead(200, { 'content-type': 'application/json' }).end(seasonsDates);
   } else if (url.pathname === '/notes.txt') {
     res.writeHead(200, {
       'content-type': 'text/plain',
