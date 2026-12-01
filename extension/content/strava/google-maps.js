@@ -1,0 +1,88 @@
+// Runs on Strava's map pages (the route builder and the heatmap), in the
+// extension's own content-script world. It adds one small button, "Google
+// Maps here", which opens Google Maps in a tab beside this one at the place
+// this map is showing, to check shops and other places and flip back.
+//
+// Google does not allow its map inside another map, so a link out is the way
+// this can be offered. Nothing is sent to Google until the button is clicked.
+//
+// Strava's page does not say where its map is looking in any documented way.
+// Two things are passed to the background script, which works the place out
+// (see lib/google-maps.js): the end of the page address, where map pages
+// often keep their position, and the addresses of the map tiles the page
+// loaded last. Only picture tiles show up here (the heatmap, satellite):
+// a GL map fetches its vector tiles from a worker, out of this page's sight.
+// Nothing is read from Strava's own data.
+
+(() => {
+  if (window.top !== window) return;
+  const ext = globalThis.browser ?? globalThis.chrome;
+
+  // The last tile-like requests the page made, newest last.
+  const TILE = /\/\d{1,2}\/\d+\/\d+(?:@\dx)?(?:\.[a-z0-9.]+)?(?:[?#]|$)/i;
+  const MAX_TILES = 120;
+  const tiles = [];
+  const note = (entries) => {
+    for (const entry of entries) {
+      if (!TILE.test(entry.name)) continue;
+      // Without the part after "?", which can hold access tokens.
+      tiles.push({ url: entry.name.split('?')[0], time: Math.round(performance.timeOrigin + entry.responseEnd) });
+    }
+    if (tiles.length > MAX_TILES) tiles.splice(0, tiles.length - MAX_TILES);
+  };
+  try {
+    note(performance.getEntriesByType('resource'));
+    new PerformanceObserver((list) => note(list.getEntries())).observe({ type: 'resource', buffered: false });
+  } catch {
+    // Without it, only the page address can say where the map is.
+  }
+
+  const host = document.createElement('div');
+  host.setAttribute('data-route-planner', 'google-maps');
+  const shadow = host.attachShadow({ mode: 'open' });
+  const style = document.createElement('style');
+  style.textContent = `
+    .box { position: fixed; z-index: 2147483646; left: 12px; bottom: 44px; display: flex; flex-direction: column;
+      align-items: flex-start; gap: 6px; font: 13px/1.3 system-ui, sans-serif; }
+    button { font: inherit; font-weight: 600; padding: 6px 10px; border-radius: 6px; border: 1px solid #c8ccd0;
+      background: #fff; color: #1d1f21; cursor: pointer; box-shadow: 0 1px 5px rgba(0,0,0,.25); }
+    button:hover { background: #f1f3f4; }
+    button:disabled { opacity: .6; cursor: default; }
+    p { margin: 0; max-width: 260px; padding: 6px 10px; border-radius: 6px; background: #fff; color: #1d1f21;
+      box-shadow: 0 1px 5px rgba(0,0,0,.25); border-left: 3px solid #c0392b; }`;
+  const box = document.createElement('div');
+  box.className = 'box';
+  const problem = document.createElement('p');
+  problem.setAttribute('role', 'status');
+  problem.hidden = true;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Google Maps here';
+  button.title = 'Open Google Maps beside this tab, at the place this map is showing (added by Route planner tools)';
+  box.append(problem, button);
+  shadow.append(style, box);
+
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    problem.hidden = true;
+    try {
+      const reply = await ext.runtime.sendMessage({ type: 'open-google-maps', hash: location.hash, tiles });
+      // Answers come in an envelope; see lib/messages.js.
+      const result = reply?.ok === true ? reply.value : null;
+      if (!result?.ok) {
+        problem.textContent =
+          result?.reason === 'no-view'
+            ? 'Route planner: could not tell where this map is looking. Move the map a little and try again.'
+            : 'Route planner: Google Maps could not be opened. Reload this page and try again.';
+        problem.hidden = false;
+      }
+    } catch {
+      problem.textContent = 'Route planner: the extension was reloaded. Reload this page and try again.';
+      problem.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  document.documentElement.append(host);
+})();
