@@ -95,12 +95,36 @@
   // here are not told. So look now and then, and keep the button to the map
   // pages.
   const onMapPage = () => /^\/maps(?:\/|$)/.test(location.pathname);
+  // Keep the button in the map's own bottom right corner, just above its
+  // small "i" button. The map does not always reach the bottom of the window:
+  // in the route builder the route's numbers and elevation sit below it.
+  const mapCanvas = () => {
+    let best = null;
+    let bestArea = 0;
+    for (const canvas of document.querySelectorAll('canvas')) {
+      const r = canvas.getBoundingClientRect();
+      if (r.width * r.height > bestArea) {
+        best = r;
+        bestArea = r.width * r.height;
+      }
+    }
+    return bestArea > 0 ? best : null;
+  };
+  const place = () => {
+    const r = mapCanvas();
+    const right = r ? Math.max(0, innerWidth - r.right) + 12 : 12;
+    const bottom = r ? Math.max(0, innerHeight - r.bottom) + 48 : 48;
+    box.style.right = `${right}px`;
+    box.style.bottom = `${bottom}px`;
+  };
   const showOrHide = () => {
     const show = onMapPage();
     host.style.setProperty('display', show ? 'block' : 'none', 'important');
     if (!show) problem.hidden = true;
+    else place();
   };
   showOrHide();
   window.addEventListener('popstate', showOrHide);
+  window.addEventListener('resize', showOrHide);
   setInterval(showOrHide, 1000);
 })();

@@ -422,6 +422,18 @@ try {
     const size = strava.viewportSize();
     assert.ok(box.x > size.width / 2 && box.y > size.height / 2, `the button is at ${box.x}, ${box.y}`);
 
+    // Where the map does not fill the window, as in the route builder with
+    // the route's numbers under it, the button keeps to the map's corner.
+    await strava.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.style.cssText = 'position: fixed; left: 0; top: 0; width: 900px; height: 500px;';
+      document.body.append(canvas);
+    });
+    await until(async () => {
+      const b = await button.boundingBox();
+      return b.x + b.width <= 900 && b.y + b.height <= 500 && b.x + b.width > 850 && b.y + b.height > 430;
+    }, 'the button did not move into the corner of the map', 5000);
+
     // GL zoom 12.4 is Google's 13.4.
     const google = await newTabAfter(() => button.click());
     await google.waitForURL('https://www.google.com/maps/@?api=1&map_action=map&center=35.991700%2C139.085500&zoom=13', { timeout: 10000 });

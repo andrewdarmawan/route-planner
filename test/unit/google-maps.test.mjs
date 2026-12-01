@@ -167,6 +167,16 @@ test('a tab that has left Google Maps is left alone, and a new one is opened and
   await open({ hash: '#14/35.3000/139.4000' });
   assert.equal(fake.tabs.length, 2);
   assert.match(fake.tabs[1].url, /center=35\.300000%2C139\.400000/);
+
+  // A tab still opening has no address yet, and is moved. One that has
+  // loaded and shows none is on a page of the browser's own, and is left.
+  Object.assign(fake.tabs[1], { url: '', status: 'loading' });
+  await open({ hash: '#14/35.5000/139.6000' });
+  assert.equal(fake.tabs.length, 2);
+  Object.assign(fake.tabs[1], { url: '', status: 'complete' });
+  await open({ hash: '#14/35.7000/139.8000' });
+  assert.equal(fake.tabs.length, 3);
+  assert.equal(fake.tabs[1].url, '');
 });
 
 test('a private window and an ordinary one do not share the Google Maps tab', async () => {

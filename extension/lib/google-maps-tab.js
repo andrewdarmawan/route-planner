@@ -66,9 +66,11 @@ async function stillGoogleMaps(tabId, sender) {
   }
   if (Boolean(tab.incognito) !== Boolean(sender.tab.incognito)) return false;
   // Access to all sites lets the extension see a tab's address. A tab that
-  // has only just been opened may not have one yet.
+  // has only just been opened may not have one yet. One that has finished
+  // loading and still shows none is on a page of the browser's own.
   const address = tab.pendingUrl || tab.url || '';
-  return address === '' || address === 'about:blank' || isGoogleMaps(address);
+  if (address === '') return tab.status === 'loading';
+  return address === 'about:blank' || isGoogleMaps(address);
 }
 
 /** Answer the Strava pages' "Google Maps here" button. */
