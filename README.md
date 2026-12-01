@@ -69,6 +69,14 @@ Click anywhere on the map and a small popup offers **Street View here**. It open
 
 Google does not allow Street View images to be drawn on a map that is not Google's, so the viewer only links to them. The link uses Google's documented [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started#street-view-action) format and needs no key.
 
+## Open in Strava
+
+**Open in Strava** in the viewer's toolbar opens Strava's route builder (`https://www.strava.com/maps/create`) in a new tab and loads the route into it through Strava's own GPX upload, as if you had clicked the upload button and picked the file. Strava does not keep it until you click **Save** there, so routes you only look at stay out of your Strava account.
+
+- You need to be signed in to Strava in Firefox. If Strava asks you to sign in first, the route waits for that tab for 10 minutes and loads when the route builder opens.
+- Each route loads once. Reloading the route builder after it loaded does not load it again. If it could not load (say Strava showed a sign-in instead), reloading the route builder tries again.
+- Strava's page is not ours, so the extension looks for its upload control by what it is called ("Upload", "Import", "GPX"). If Strava redesigns the page and the control cannot be found within 20 seconds, a note on the page says so, and you can upload the file by hand. `extension/content/strava/page-import.js` is the file to update then.
+
 ## Privacy
 
 - Route files are stored only in the extension's local storage on your computer. The ten most recent are kept and older ones are deleted.
@@ -76,6 +84,7 @@ Google does not allow Street View images to be drawn on a map that is not Google
 - Nothing is sent to Google unless you follow a **Street View here** link, which opens Google Maps at that spot.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of Firefox's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
+- **Open in Strava** sends the route to Strava only when you click it. The extension hands the route only to the Strava tab that button opened. Inside that tab it passes the route to Strava's page as a message, so scripts running on Strava's page could see it too.
 - The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives. The extension accepts such a file only from a page of the site that made it.
 
 ## Map credits
@@ -125,6 +134,8 @@ extension/
   manifest.json
   background.js          watches downloads and opens the viewer
   content/               the page scripts that notice GPX blobs
+  content/strava/        scripts on Strava's route builder: loading a route into its upload
+  lib/strava.js          "Open in Strava": hands a saved route to the route builder tab (background only)
   lib/store.js           reading saved routes and settings, from any page
   lib/routes.js          changing the saved routes (background script only)
   lib/captures.js        GPX files noticed in pages, held until Firefox closes (background only)

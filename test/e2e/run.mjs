@@ -36,6 +36,8 @@ const shiftJisGpx = (() => {
 const page = await readFile(join(here, 'site', 'index.html'));
 // Made-up traffic tiles with the real ones' layer and property names.
 const trafficTiles = await readFile(join(root, 'test', 'fixtures', 'traffic-sample.pmtiles'));
+const stravaPage = await readFile(join(here, 'site', 'strava.html'));
+const pageImport = await readFile(join(extensionDir, 'content', 'strava', 'page-import.js'), 'utf8');
 
 // ------------------------------------------------------------ test website
 
@@ -49,6 +51,8 @@ const server = http.createServer((req, res) => {
   });
   if (url.pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html' }).end(page);
+  } else if (url.pathname === '/strava.html') {
+    res.writeHead(200, { 'content-type': 'text/html' }).end(stravaPage);
   } else if (url.pathname === '/route.gpx') {
     res.writeHead(200, url.searchParams.has('raw') ? { 'content-type': 'text/plain' } : attachment('route.gpx'));
     res.end(gpx);
@@ -176,6 +180,15 @@ async function expectShown(id) {
 async function expectStaysHidden(id, waitMs = 1500) {
   await driver.sleep(waitMs);
   assert.equal(await driver.findElement(By.id(id)).isDisplayed(), false, `#${id} should not be offered`);
+}
+
+async function closeOthers(keep) {
+  for (const handle of await driver.getAllWindowHandles()) {
+    if (handle === keep) continue;
+    await driver.switchTo().window(handle);
+    await driver.close();
+  }
+  await driver.switchTo().window(keep);
 }
 
 async function closeTabAndReturn(siteHandle) {
@@ -450,6 +463,64 @@ try {
     await driver.sleep(500);
     await closeTabAndReturn(siteHandle);
     await noNewTabAfter(click('direct'));
+  });
+
+  await step('"Open in Strava" opens the route builder next to the viewer', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    const recent = await driver.wait(until.elementLocated(By.css('#recent-list a')), 10000);
+    await recent.click();
+    await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+    const strava = await driver.findElement(By.id('open-in-strava'));
+    await driver.wait(until.elementIsVisible(strava), 5000, 'the button never appeared');
+    await driver.switchTo().window(await newTabAfter(() => strava.click()));
+    // Strava itself cannot be reached from the test, so only the address is checked.
+    await driver.wait(until.urlContains('strava.com/maps/create'), 10000);
+    await driver.close();
+    await driver.switchTo().window(siteHandle);
+    await closeOthers(siteHandle);
+  });
+
+  // The part that runs in Strava's page, on stand-ins for its route builder.
+  const tryImport = async (variant) => {
+    await driver.get(`${site}strava.html?variant=${variant}`);
+    await driver.executeScript(pageImport);
+    return driver.executeAsyncScript(`
+      const [text, done] = [arguments[0], arguments[arguments.length - 1]];
+      window.addEventListener('message', (e) => {
+        if (e.data?.routePlanner === 'page' && e.data.type === 'import-result') done(e.data);
+      });
+      window.postMessage({ routePlanner: 'extension', type: 'import', id: 't', text, fileName: 'loop.gpx' }, location.origin);
+    `, gpx.toString('utf8'));
+  };
+  const received = async () => JSON.parse(await driver.executeScript('return document.body.dataset.received || "null"'));
+
+  for (const variant of ['input', 'detached', 'menu', 'decoys']) {
+    await step(`the route builder's upload gets the file (${variant})`, async () => {
+      await driver.manage().setTimeouts({ script: 30000 });
+      const result = await tryImport(variant);
+      assert.equal(result.ok, true, `import reported ${result.reason}`);
+      await driver.wait(async () => (await received()) !== null, 5000, 'the page never got the file');
+      const file = await received();
+      assert.equal(file.name, 'loop.gpx');
+      assert.equal(file.text, gpx.toString('utf8'));
+      assert.equal(new URL(await driver.getCurrentUrl()).pathname, '/strava.html', 'the page navigated away');
+      assert.equal(await driver.executeScript('return document.body.dataset.wrongButton || null'), null);
+    });
+  }
+
+  await step('a click that turns the page into another page stops the import', async () => {
+    const result = await tryImport('elsewhere');
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'left-page');
+    assert.equal(await received(), null);
+  });
+
+  await step('a route builder without an upload control is reported, not guessed at', async () => {
+    const result = await tryImport('none');
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'not-found');
+    assert.equal(await driver.executeScript('return document.body.dataset.wrongButton || null'), null);
   });
 } finally {
   await driver.quit();

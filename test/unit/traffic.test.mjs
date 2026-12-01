@@ -10,6 +10,8 @@ import {
   TRAFFIC_MOTORWAY,
   TRAFFIC_NO_COUNT,
   TRAFFIC_SOURCE_ID,
+  TRAFFIC_ATTRIBUTION,
+  TRAFFIC_MIN_ZOOM,
   TRAFFIC_SOURCE_LAYER,
   describeRoad,
   toCount,
@@ -26,15 +28,19 @@ const road = (vehicles, extra = {}) => ({
   ...extra,
 });
 
-test('toCount reads numbers, plain text, full-width digits and separators', () => {
+test('toCount reads numbers and plain numeric text, as the map does', () => {
   assert.equal(toCount(1234), 1234);
   assert.equal(toCount('1234'), 1234);
-  assert.equal(toCount('１２，３４５'), 12345);
-  assert.equal(toCount('12,345'), 12345);
+  assert.equal(toCount(' 640 '), 640);
   assert.equal(toCount('8.5'), 8.5);
-  assert.equal(toCount(''), null);
+  assert.equal(toCount(''), 0);
+  // Not readable by the map's to-number either, so not read here.
+  assert.equal(toCount('12,345'), null);
+  assert.equal(toCount('１２３４５'), null);
   assert.equal(toCount('－'), null);
   assert.equal(toCount(undefined), null);
+  assert.equal(toCount(null), null);
+  assert.equal(toCount(true), null);
   assert.equal(toCount(Number.NaN), null);
 });
 
@@ -92,7 +98,7 @@ test('describeRoad copes with missing and odd values', () => {
 });
 
 test('describeRoad marks expressways, which get no traffic band', () => {
-  for (const type of ['1：高速自動車国道', '2：都市高速道路', '１：高速自動車国道']) {
+  for (const type of ['1：高速自動車国道', '2：都市高速道路', 1, 2]) {
     const described = describeRoad(road(41000, { [F.roadType]: type }));
     assert.equal(described.motorway, true, type);
     assert.equal(described.class, null);
@@ -170,4 +176,39 @@ test('expressways go to their own layer and other roads do not', () => {
   assert.deepEqual([inMotorway(national), inRoads(national)], [false, true]);
   assert.deepEqual([inMotorway({}), inRoads({})], [false, true]);
   assert.equal(layer('traffic-motorway').paint['line-color'], TRAFFIC_MOTORWAY.color);
+});
+
+test('the white edge is not drawn under expressways', () => {
+  const edged = (p) => evaluate(layer('traffic-edge').filter, 'boolean', p);
+  assert.equal(edged(road(41000, { [F.roadType]: '1：高速自動車国道' })), false);
+  assert.equal(edged(road(14200, { [F.roadType]: '3：一般国道' })), true);
+});
+
+// The popup's numbers come from JavaScript and the colours from the map's own
+// expressions. Whatever the tiles hold, the two must tell the same story.
+test('the popup and the map agree on every kind of value', () => {
+  const inMotorway = (p) => evaluate(layer('traffic-motorway').filter, 'boolean', p);
+  const counts = [640, 0, -5, 14200, '640', ' 640 ', '14200', '14,200', '１４２００', '', '－', 'abc', '8.5', undefined];
+  const types = ['1：高速自動車国道', '2：都市高速道路', '3：一般国道', '6：一般都道府県道', '１：高速自動車国道', ' 1：高速自動車国道', 1, 2, 3, '', undefined];
+
+  for (const count of counts) {
+    for (const type of types) {
+      const properties = { ...(count === undefined ? {} : { [F.vehicles]: count }), ...(type === undefined ? {} : { [F.roadType]: type }) };
+      const described = describeRoad(properties);
+      const about = JSON.stringify(properties);
+
+      assert.equal(inMotorway(properties), described.motorway, `expressway or not: ${about}`);
+      if (described.motorway) continue;
+      const expected = described.class ? described.class.color : TRAFFIC_NO_COUNT.color;
+      assert.equal(colorOf(properties), css(expected), `colour: ${about}`);
+    }
+  }
+});
+
+test('the credit names the source, its licence and who processed it', () => {
+  assert.match(TRAFFIC_ATTRIBUTION, /出典：.*国土交通省/);
+  assert.match(TRAFFIC_ATTRIBUTION, /PDL1\.0/);
+  assert.match(TRAFFIC_ATTRIBUTION, /shiwaku.*加工/);
+  assert.equal(style.sources[TRAFFIC_SOURCE_ID].attribution, TRAFFIC_ATTRIBUTION);
+  for (const l of style.layers) assert.equal(l.minzoom, TRAFFIC_MIN_ZOOM);
 });

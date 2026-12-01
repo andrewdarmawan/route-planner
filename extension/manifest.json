@@ -3,7 +3,7 @@
   "name": "Route planner tools",
   "short_name": "Route tools",
   "version": "0.3.0",
-  "description": "Opens downloaded GPX files on a map, with distance, climbing and an elevation profile.",
+  "description": "Opens downloaded GPX files on a map, with distance, climbing and an elevation profile, and sends them on to Strava's route builder.",
   "icons": {
     "48": "icons/icon.svg",
     "96": "icons/icon.svg"
@@ -61,6 +61,25 @@
       "run_at": "document_start",
       "all_frames": true,
       "match_about_blank": true
+    },
+    {
+      "matches": [
+        "https://www.strava.com/maps/*"
+      ],
+      "js": [
+        "content/strava/page-import.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.strava.com/maps/*"
+      ],
+      "js": [
+        "content/strava/handoff.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }

@@ -506,6 +506,11 @@ button.primary {
   line-height: 1.35;
 }
 
+#legend p.hint {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* Road details popup. MapLibre's popup is white in both colour schemes. */
 
 .road-popup {
