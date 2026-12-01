@@ -2,7 +2,7 @@
 
 Personal cycling route tools for Firefox and Chrome. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
-It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, mark convenience stores and michi-no-eki, show where cherry blossom and autumn leaves are at their best, and open Google Street View or Google Maps at any spot on the map. On Strava's route builder and other map pages it puts the same traffic, rain, shops and seasons layers on Strava's own map, and adds a **Google Maps here** button.
+It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, mark convenience stores and michi-no-eki, show where cherry blossom and autumn leaves are at their best, and open Google Street View or Google Maps at any spot on the map. On Strava's route builder and other map pages it puts the same traffic, rain, shops, blossom and autumn colours layers on Strava's own map, and adds a **Google Maps here** button.
 
 ## Try it
 
@@ -34,7 +34,7 @@ It stays installed when Chrome restarts. After pulling a newer version, run the 
 - Colours main roads by vehicles per day when **Traffic** is switched on (see [Traffic layer](#traffic-layer)).
 - Shows the rain radar for Japan when **Rain** is switched on, for the past hour and the next (see [Rain layer](#rain-layer)).
 - Marks convenience stores and michi-no-eki when **Shops** is switched on (see [Shops layer](#shops-layer)).
-- Marks cherry blossom and autumn colour spots, as they should look on a day you choose, when **Seasons** is switched on (see [Seasons layer](#seasons-layer)).
+- Marks cherry blossom spots when **Blossom** is switched on, and ginkgo and maple spots when **Autumn** is, each as they should look on a day you choose (see [Blossom and autumn layers](#blossom-and-autumn-layers)).
 - Offers **Street View here** and **Google Maps here** when you click the map (see [Street View](#street-view) and [Google Maps here](#google-maps-here)).
 - Opens files you drop into the window or pick with **Open file**.
 - Keeps the last 10 routes so they can be reopened from the toolbar button.
@@ -108,9 +108,9 @@ What to keep in mind:
 
 Other kinds of place can be added in one spot: `SHOP_CATEGORIES` in `extension/viewer/shops.js` lists each kind with its OpenStreetMap tags and its badge, and both the viewer and the job that builds the file read that list.
 
-## Seasons layer
+## Blossom and autumn layers
 
-Switch **Seasons** on in the toolbar to see where cherry trees, ginkgos and maples are, and how each spot should look on a day you choose: today to begin with, or any day you pick in the legend. Each spot is a dot with a ring in its kind's colour (pink for cherry, yellow for ginkgo, red for maple). The dot is bigger and brighter the nearer the spot is to its best on that day, pale before, dull after, and small and grey out of season. Zoomed out to the whole country only the spots in season are drawn, so the blossom or the colour shows as a band moving up or down Japan as you change the day. The legend counts how many spots of each kind are at their best.
+Switch **Blossom** on in the toolbar to see where cherry trees are, and **Autumn** to see ginkgos and maples. They are two layers, each with its own switch, its own legend and its own day: how each spot should look on a day you choose, today to begin with, or any day you pick in the layer's legend. So blossom can show a day in April while autumn colours show one in November. (Up to version 0.9 they were one layer, Seasons; if that was on, both are now.) Each spot is a dot with a ring in its kind's colour (pink for cherry, yellow for ginkgo, red for maple). The dot is bigger and brighter the nearer the spot is to its best on that day, pale before, dull after, and small and grey out of season. Zoomed out to the whole country only the spots in season are drawn, so the blossom or the colour shows as a band moving up or down Japan as you change the day. The legend counts how many spots of each kind are at their best.
 
 Click a dot for the estimated dates (first flowers and full bloom, or leaves turning and falling), what they were worked out from, and how the spot is known.
 
@@ -124,6 +124,7 @@ Click a dot for the estimated dates (first flowers and full bloom, or leaves tur
 
 What to keep in mind:
 
+- **The dates are worked out, not reported.** Nobody looks at each spot: its stage comes from the nearest of 58 cities and the spot's height. Sites such as [tenki.jp](https://tenki.jp/kouyou/) publish what several hundred well-known places report each day (色づき始め, 見頃, 落葉; for blossom, つぼみ to 満開). Their terms do not allow that to be copied into a data file here, so each legend and each spot's popup links to tenki.jp instead ([blossom](https://tenki.jp/sakura/), [autumn colours](https://tenki.jp/kouyou/)).
 - **The dates are a rule of thumb.** Expect several days either way, more in the mountains and far from any of the 58 cities. A valley, a north slope, the species of cherry and the weather of the last fortnight all move the real date. The popup says "about" for that reason.
 - **Out of season, and for years ahead, the dates are the usual ones.** This season's observations move this season only, and only once the cities nearby have reported.
 - **OpenStreetMap knows a small share of the trees.** Where nobody has mapped the species, or the park's name does not give it away, there is no dot. No dot does not mean no blossom. On 1 December 2026 the build found about 2,700 spots in all of Japan: about 2,050 for cherry (more than half of them groups of mapped trees, the rest named trees and named places), 430 for ginkgo and 190 for maple. Autumn colour is the thinnest: few maples are mapped by species.
@@ -146,7 +147,7 @@ On Strava's map pages (the route builder at `https://www.strava.com/maps/create`
 - **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. Hover over a road to see its name and count.
 - **Rain radar**: JMA's rain for the past hour and the next hour's forecast, with a time slider and **Now** to jump back to the newest picture. It refreshes every 2½ minutes while on.
 - **Shops**: convenience stores (a letter per chain) and michi-no-eki. Hover over a badge to see its name and opening hours.
-- **Blossom and autumn leaves**: cherry, ginkgo and maple spots coloured by how they look on the chosen day (today unless you pick another), with how many of each are at their best. Hover over a dot for its name, stage and usual dates.
+- **Cherry blossom** and **Autumn colours**, two layers: cherry spots, and ginkgo and maple spots, coloured by how they look on the day chosen for that layer (today unless you pick another), with how many are at their best. Hover over a dot for its name, stage and usual dates.
 
 The panel remembers which layers were on, and whether it was open, for the next visit. Clicks on the map stay Strava's, so placing route points works as before; the layers only answer the mouse hovering.
 
@@ -186,7 +187,7 @@ This was checked on Strava's real pages on 2026-12-01, signed out, in Chromium: 
 - On Strava's map pages, the layers' data (traffic tiles, rain pictures, the shops file) is fetched by the extension's background script, from the same three hosts as in the viewer and nowhere else, with no cookies and no `Referer`. Strava's page never contacts those hosts, and they are not told about Strava. Nothing is fetched while all layers are off. The extension reads only the map's position from Strava's page, to keep the layers in step.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
 - The first time the shops layer is switched on, the viewer downloads one file for all of Japan from `raw.githubusercontent.com` (this repository's `data` branch). GitHub sees that request, but nothing in it says which area you are looking at.
-- The first time the seasons layer is switched on, the viewer downloads two files for all of Japan from the same place. Again nothing in the request says which area you are looking at, or which day. The weather agency and the elevation tiles are only read by the jobs that build those files, never by the viewer.
+- The first time the blossom or the autumn layer is switched on, the viewer downloads two files for all of Japan from the same place. Again nothing in the request says which area you are looking at, or which day. The weather agency and the elevation tiles are only read by the jobs that build those files, never by the viewer.
 - While the rain layer is switched on, the viewer requests rain pictures and their time list from `www.jma.go.jp`, the Japan Meteorological Agency, which then sees the area too. Nothing is requested from it while the layer is off.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of the browser's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - **Open in Strava** sends the route to Strava only when you click it. The extension hands the route only to the Strava tab that button opened. Inside that tab it passes the route to Strava's page as a message, so scripts running on Strava's page could see it too.
@@ -201,7 +202,7 @@ The map shows the credit for whatever is on screen, in its bottom right corner.
 - GSI's tiles at zoom 8 and below are built from other organisations' data and each needs a longer credit of its own. The viewer does not use them: zoomed out that far, it draws OpenStreetMap instead, with OpenStreetMap's credit.
 - The traffic layer is credited as 「出典：国土交通省 令和3年度 全国道路・街路交通情勢調査」 with a note that the tiles were converted by shiwaku and are shown processed, which is what the Public Data License asks for.
 - The shops layer is credited as © OpenStreetMap contributors, linked to OpenStreetMap's copyright page, as its Open Database License asks. The data file on the `data` branch carries the same notice.
-- The seasons layer is credited three ways: © OpenStreetMap contributors for the spots; 「出典：気象庁ホームページ「生物季節観測の情報」を加工して表示」 for the dates, which JMA's terms ask for; and 「標高：国土地理院 標高タイルを加工して作成」 for the heights. The data files on the `data` branch carry the same notices.
+- The blossom and autumn layers are credited three ways: © OpenStreetMap contributors for the spots; 「出典：気象庁ホームページ「生物季節観測の情報」を加工して表示」 for the dates, which JMA's terms ask for; and 「標高：国土地理院 標高タイルを加工して作成」 for the heights. The data files on the `data` branch carry the same notices.
 - The rain layer is credited as 「出典：気象庁ホームページ「雨雲の動き」を加工して表示」. JMA's [terms](https://www.jma.go.jp/jma/kishou/info/coment.html) ask for the source to be named and for a note when the content is processed, and drawing it see-through over another map is treated as that here.
 
 ## Chrome
@@ -254,7 +255,7 @@ The traffic layer reads its tiles from the address in `extension/viewer/traffic.
 
 The shops layer reads its file from the address in `extension/viewer/shops.js`, and `localStorage.setItem('shops-url', 'https://…')` points it at another copy. `.github/workflows/shops-data.yml` builds the file: it downloads the Japan extract, keeps the wanted places with `osmium`, and `scripts/shops/build.mjs` writes the file, refusing to if a chain has far fewer stores than expected. On a pull request the job builds the file and attaches it to the run without publishing it. The top of `scripts/shops/build.mjs` has the commands to run it by hand.
 
-The seasons layer reads two files, whose addresses are in `extension/viewer/seasons.js`; `localStorage.setItem('seasons-spots-url', 'https://…')` and `'seasons-dates-url'` point it at other copies. The spots file is built by the same monthly job as the shops, from the same extract: `scripts/seasons/build.mjs spots` counts the trees, looks up heights (reusing the ones in the published file, so only new spots are asked of the elevation tiles) and writes the file. If the elevation tiles cannot be read, or two known heights (Mount Fuji's summit and Tokyo Station) do not read right, the file is written without heights and the run shows a warning. The dates file is built by `.github/workflows/seasons-dates.yml` at 09:40 Japan time each day: `scripts/seasons/build.mjs dates` reads the agency's six pages and refuses to write a file with far fewer cities than expected. It publishes only when something has changed. Both jobs put their files on the `data` branch in one commit that replaces the last, each carrying over the other's files. GitHub switches scheduled jobs off in a repository with no activity for 60 days, and sends an email when it does.
+The blossom and autumn layers read two files, whose addresses are in `extension/viewer/seasons.js`; `localStorage.setItem('seasons-spots-url', 'https://…')` and `'seasons-dates-url'` point it at other copies. The spots file is built by the same monthly job as the shops, from the same extract: `scripts/seasons/build.mjs spots` counts the trees, looks up heights (reusing the ones in the published file, so only new spots are asked of the elevation tiles) and writes the file. If the elevation tiles cannot be read, or two known heights (Mount Fuji's summit and Tokyo Station) do not read right, the file is written without heights and the run shows a warning. The dates file is built by `.github/workflows/seasons-dates.yml` at 09:40 Japan time each day: `scripts/seasons/build.mjs dates` reads the agency's six pages and refuses to write a file with far fewer cities than expected. It publishes only when something has changed. Both jobs put their files on the `data` branch in one commit that replaces the last, each carrying over the other's files. GitHub switches scheduled jobs off in a repository with no activity for 60 days, and sends an email when it does.
 
 The rain layer has the same kind of override: `localStorage.setItem('rain-url', 'https://…')` replaces `https://www.jma.go.jp/bosai/jmatile/data/nowc`. The end-to-end test uses it to stand in for JMA with its own time lists and tiles.
 
@@ -284,8 +285,8 @@ extension/
   viewer/rain-layer.js   the rain switch, time slider and legend, and loading the pictures
   viewer/shops.js        the shops layer: its kinds of place, chains and badges, and reading the data file
   viewer/shops-layer.js  the shops switch, legend and badges on the map
-  viewer/seasons.js      the seasons layer: which trees count, dates for a spot, how a spot looks on a day
-  viewer/seasons-layer.js the seasons switch, day picker and dots on the map
+  viewer/seasons.js      the blossom and autumn layers: which trees count, dates for a spot, how a spot looks on a day
+  viewer/seasons-layer.js each of the two layers' switch, day picker and dots on the map
   viewer/credits.js      the OpenStreetMap credit the base map and the layers share
   viewer/dom.js          small page helpers the viewer's modules share
   viewer/streetview.js   the Street View link
@@ -293,7 +294,7 @@ extension/
   vendor/pmtiles/        PMTiles (BSD-3-Clause), with the part of fflate it uses (MIT)
 scripts/                 copying the vendored libraries, the Chrome build and its manifest, drawing the PNG icons
 scripts/shops/           building the shops data file from an OpenStreetMap extract
-scripts/seasons/         building the seasons layer's spots (OpenStreetMap, elevation tiles) and dates (the weather agency's pages)
+scripts/seasons/         building the blossom and autumn spots (OpenStreetMap, elevation tiles) and dates (the weather agency's pages)
 .github/workflows/       the monthly job that rebuilds the shops and spots files, and the daily one for the dates
 test/
   unit/                  Node tests, with a stand-in for the browser's extension API
@@ -308,7 +309,7 @@ test/
 - Private windows are ignored.
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
 - The automated tests give the shops layer a small made-up data file. The real data (about 50,000 places) was built and looked at in the viewer by hand on 2026-12-01 (see [Shops layer](#shops-layer)).
-- The automated tests give the seasons layer small made-up data files, and test the reading of the weather agency's pages against pages written to match the real ones. The real pages, the real elevation tiles and the real OpenStreetMap extract were first read by the build jobs on 2026-12-01: 58 cities for cherry, 51 for maple and 47 for ginkgo, and all but two spots got a height. The review of that change checked the dates, the cities' positions and a sample of heights against the sources, went through the spots' names, and looked at the real data in the viewer in Chromium (see [Seasons layer](#seasons-layer)).
+- The automated tests give the blossom and autumn layers small made-up data files, and test the reading of the weather agency's pages against pages written to match the real ones. The real pages, the real elevation tiles and the real OpenStreetMap extract were first read by the build jobs on 2026-12-01: 58 cities for cherry, 51 for maple and 47 for ginkgo, and all but two spots got a height. The review of that change checked the dates, the cities' positions and a sample of heights against the sources, went through the spots' names, and looked at the real data in the viewer in Chromium (see [Blossom and autumn layers](#blossom-and-autumn-layers)).
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - **Google Maps here** on Strava was checked on the real pages signed out, in Chromium. The signed-in pages and Firefox have only been tested on a stand-in for Strava's page (see [Google Maps here](#google-maps-here)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.

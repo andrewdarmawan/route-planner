@@ -568,6 +568,13 @@ function wireUi() {
     setBasemap(select.value);
   });
 
+  // The summary card keeps clear of the toolbar, which grows with its buttons (see #summary in viewer.css).
+  const toolbar = $('toolbar');
+  const makeRoom = () => document.body.style.setProperty('--toolbar-space', `${Math.max(0, Math.ceil(innerWidth - toolbar.getBoundingClientRect().left))}px`);
+  new ResizeObserver(makeRoom).observe(toolbar);
+  addEventListener('resize', makeRoom);
+  makeRoom();
+
   const input = $('file-input');
   const choose = () => input.click();
   $('open-file').addEventListener('click', choose);

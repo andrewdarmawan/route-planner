@@ -35,9 +35,13 @@
         <input id="shops-toggle" type="checkbox" />
         <span>Shops</span>
       </label>
-      <label class="toggle" title="Show cherry blossom and autumn colour spots, and what they look like on a day you choose">
-        <input id="seasons-toggle" type="checkbox" />
-        <span>Seasons</span>
+      <label class="toggle" title="Show cherry blossom spots, and how far along they should be on a day you choose">
+        <input id="blossom-toggle" type="checkbox" />
+        <span>Blossom</span>
+      </label>
+      <label class="toggle" title="Show ginkgo and maple spots, and how far their colours should be on a day you choose">
+        <input id="autumn-toggle" type="checkbox" />
+        <span>Autumn</span>
       </label>
       <button id="show-file" type="button" hidden>Show in folder</button>
       <button id="open-in-strava" type="button" hidden title="Open this route in Strava's route builder. Strava keeps it only if you click Save there.">Open in Strava</button>
@@ -66,15 +70,25 @@
         <p id="shops-zoom-hint" class="hint" hidden>Zoom in to see the shops.</p>
         <p><span id="shops-data-note"></span> Click a badge for its name and hours.</p>
       </section>
-      <section id="legend-seasons" hidden>
-        <h2>Blossom and autumn leaves</h2>
+      <section id="legend-blossom" hidden>
+        <h2>Cherry blossom</h2>
         <div class="seasons-day">
-          <input id="seasons-day" type="date" aria-label="The day to show" />
-          <button id="seasons-today" type="button" title="Go back to today">Today</button>
+          <input id="blossom-day" type="date" aria-label="The day to show" />
+          <button id="blossom-today" type="button" title="Go back to today">Today</button>
         </div>
-        <ul id="seasons-list"></ul>
-        <p>Brighter and bigger dots are nearer their best on that day; grey ones are out of season. Dates are estimates from the weather agency's cities. Click a dot for its dates.</p>
-        <p id="seasons-data-note"></p>
+        <ul id="blossom-list" class="seasons-list"></ul>
+        <p>Bigger, brighter dots are nearer full bloom that day; grey ones are out of season. These are estimates from the weather agency's cities, not reports from each spot. Click a dot for its dates.</p>
+        <p><span id="blossom-data-note"></span> What the places report today: <a href="https://tenki.jp/sakura/" target="_blank" rel="noopener">tenki.jp</a>.</p>
+      </section>
+      <section id="legend-autumn" hidden>
+        <h2>Autumn colours</h2>
+        <div class="seasons-day">
+          <input id="autumn-day" type="date" aria-label="The day to show" />
+          <button id="autumn-today" type="button" title="Go back to today">Today</button>
+        </div>
+        <ul id="autumn-list" class="seasons-list"></ul>
+        <p>Bigger, brighter dots are nearer their best colour that day; grey ones are out of season. These are estimates from the weather agency's cities, not reports from each spot. Click a dot for its dates.</p>
+        <p><span id="autumn-data-note"></span> What the places report today: <a href="https://tenki.jp/kouyou/" target="_blank" rel="noopener">tenki.jp</a>.</p>
       </section>
     </aside>
 

@@ -197,6 +197,35 @@ export function seasonSpot(tags) {
 }
 
 /**
+ * The layers the spots are shown as: spring's blossom and autumn's colours
+ * are switched on and off apart, and each shows a day of its own. `id` names
+ * the layer's switch, its legend and its saved choice; `kinds` are the trees
+ * it draws; `best` says what a spot at its best is doing; `reports` is where
+ * to read what the places themselves say today.
+ */
+export const SEASON_LAYERS = [
+  {
+    id: 'blossom',
+    label: 'Blossom',
+    title: 'Cherry blossom',
+    kinds: ['sakura'],
+    best: 'in full bloom',
+    reports: { name: 'tenki.jp', url: 'https://tenki.jp/sakura/' },
+  },
+  {
+    id: 'autumn',
+    label: 'Autumn',
+    title: 'Autumn colours',
+    kinds: ['ginkgo', 'maple'],
+    best: 'at their best',
+    reports: { name: 'tenki.jp', url: 'https://tenki.jp/kouyou/' },
+  },
+];
+
+/** The layer a kind of tree is drawn in. */
+export const seasonLayerOf = (kind) => SEASON_LAYERS.find((layer) => layer.kinds.includes(kind)) ?? null;
+
+/**
  * What to pull out of the OpenStreetMap extract, in the syntax of `osmium
  * tags-filter`. Woods are left out: Japan's are mapped as land cover by the
  * hundred thousand, and few have a name.
