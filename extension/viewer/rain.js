@@ -29,15 +29,15 @@ export const RAIN_MAX_ZOOM = 10;
 export const RAIN_BOUNDS = [118, 20, 150, 48];
 
 /**
- * JMA's standard rain colours, lightest rain first, as the tiles use them.
- * `from` is millimetres an hour.
+ * JMA's rain colours, lightest rain first, as its own legend and the tiles
+ * have them. `from` is millimetres an hour.
  */
 export const RAIN_SCALE = [
   { from: 0, color: '#f2f2ff' },
   { from: 1, color: '#a0d2ff' },
   { from: 5, color: '#218cff' },
   { from: 10, color: '#0041ff' },
-  { from: 20, color: '#faf500' },
+  { from: 20, color: '#fff500' },
   { from: 30, color: '#ff9900' },
   { from: 50, color: '#ff2800' },
   { from: 80, color: '#b40068' },
@@ -109,7 +109,7 @@ export function rainFrames(pastList, forecastList) {
 }
 
 /**
- * What to say about a frame, for example "25 min ago" or "in 30 min, forecast".
+ * What to say about a frame, for example "25 min earlier" or "30 min later, forecast".
  * @param {{time: number, forecast: boolean}} frame
  * @param {number} latestTime the time of the newest observed frame
  */
@@ -139,7 +139,7 @@ export function parseRainTileAddress(url) {
 
 /**
  * The tile one zoom level out that contains tile z/x/y, and which quarter of
- * it that is. JMA has been seen to publish only even zoom levels, so an odd
+ * it that is. JMA publishes even zoom levels only, so an odd
  * level's tile is cut out of its parent.
  *
  * @returns {{z: number, x: number, y: number, left: 0|1, top: 0|1}}

@@ -65,13 +65,15 @@ export function initRain(mapReady, { toast }) {
   /** True while the slider sits on the newest picture and should stay there. */
   let following = true;
   let shownKey = null;
+  /** The frame on the map. */
+  let shown = null;
   let timer = null;
+  let refreshes = 0;
   let protocolAdded = false;
   let warned = false;
 
   // ------------------------------------------------------- loading tiles
 
-  let oddZoomsMissing = false;
   let delivered = 0;
   let blank = null;
 
@@ -85,36 +87,47 @@ export function initRain(mapReady, { toast }) {
     return response.blob();
   }
 
+  /** One frame's picture for tile z/x/y, or null where there is none. */
+  async function picture(frame, z, x, y, signal) {
+    if (z % 2 === 0) {
+      const file = await fetchTile(frame, z, x, y, signal);
+      return file ? createImageBitmap(file) : null;
+    }
+    // JMA publishes even zoom levels only, and answers for an odd one with a
+    // blank picture (200, not 404), so cut this tile out of its parent.
+    if (z <= RAIN_MIN_ZOOM) return null;
+    const parent = parentTile(z, x, y);
+    const file = await fetchTile(frame, parent.z, parent.x, parent.y, signal);
+    if (!file) return null;
+    const half = TILE / 2;
+    return createImageBitmap(file, parent.left * half, parent.top * half, half, half, {
+      resizeWidth: TILE,
+      resizeHeight: TILE,
+      resizeQuality: 'pixelated',
+    });
+  }
+
   async function loadTile({ url }, abort) {
     const address = parseRainTileAddress(url);
     if (!address) throw new Error(`Not a rain tile address: ${url}`);
     const { z, x, y } = address;
-    const odd = z % 2 === 1;
-
-    let image = null;
-    if (!(odd && oddZoomsMissing)) {
-      const file = await fetchTile(address, z, x, y, abort.signal);
-      if (file) image = await createImageBitmap(file);
-    }
-    if (!image && odd && z > RAIN_MIN_ZOOM) {
-      // JMA has been seen to publish only even zoom levels. Cut this tile
-      // out of the one a level further out.
-      const parent = parentTile(z, x, y);
-      const file = await fetchTile(address, parent.z, parent.x, parent.y, abort.signal);
-      if (file) {
-        // The parent exists where this tile did not, so it is the zoom level
-        // that is missing, not rain data for this place: stop asking for it.
-        oddZoomsMissing = true;
-        const half = TILE / 2;
-        image = await createImageBitmap(file, parent.left * half, parent.top * half, half, half, {
-          resizeWidth: TILE,
-          resizeHeight: TILE,
-          resizeQuality: 'pixelated',
-        });
+    let frame = address;
+    for (;;) {
+      const image = await picture(frame, z, x, y, abort.signal);
+      // MapLibre does not cancel a tile's earlier request when the frame
+      // changes, and keeps whichever answer arrives last. Answer with the
+      // frame shown now, so a slow earlier frame cannot paint over it.
+      if (!shown || (shown.basetime === frame.basetime && shown.validtime === frame.validtime)) {
+        if (image) {
+          // For the tests: how many pictures reached the map, and the last one's zoom and time.
+          document.body.dataset.rainTiles = String(++delivered);
+          document.body.dataset.rainTileZoom = String(z);
+          document.body.dataset.rainTileFrame = frame.validtime;
+        }
+        return { data: image ?? (await blankTile()) };
       }
+      frame = shown;
     }
-    if (image) document.body.dataset.rainTiles = String(++delivered);
-    return { data: image ?? (await blankTile()) };
   }
 
   // ------------------------------------------------------- showing a frame
@@ -133,6 +146,7 @@ export function initRain(mapReady, { toast }) {
     const key = `${frame.basetime}/${frame.validtime}`;
     if (key === shownKey) return;
     shownKey = key;
+    shown = frame;
     document.body.dataset.rainFrame = frame.validtime;
 
     const tiles = [rainTileTemplate(frame)];
@@ -176,6 +190,9 @@ export function initRain(mapReady, { toast }) {
   async function refresh(map) {
     // A tab nobody is looking at does not keep asking; see visibilitychange.
     if (document.hidden) return;
+    // Two refreshes can overlap (the timer, the tab coming back). Only the
+    // one started last may change what is shown.
+    const run = ++refreshes;
     const urls = rainTimesUrls(base);
     try {
       const past = await readList(urls.past);
@@ -183,7 +200,7 @@ export function initRain(mapReady, { toast }) {
       const forecast = await readList(urls.forecast).catch(() => []);
       const next = rainFrames(past, forecast);
       if (next.latest < 0) throw new Error('JMA listed no rain pictures');
-      if (!toggle.checked) return;
+      if (!toggle.checked || run !== refreshes) return;
 
       const shownTime = frames[index]?.time;
       frames = next.frames;
@@ -200,7 +217,7 @@ export function initRain(mapReady, { toast }) {
       show(map);
     } catch (error) {
       console.error('Could not load the rain radar', error);
-      if (!toggle.checked) return;
+      if (!toggle.checked || run !== refreshes) return;
       document.body.dataset.rain = 'failed';
       if (frames.length === 0) label.textContent = 'not available';
       if (!warned) toast('The rain radar could not be loaded. Check the connection, then switch Rain off and on.');

@@ -38,14 +38,16 @@ const page = await readFile(join(here, 'site', 'index.html'));
 // Made-up traffic tiles with the real ones' layer and property names.
 const trafficTiles = await readFile(join(root, 'test', 'fixtures', 'traffic-sample.pmtiles'));
 // A stand-in for the weather agency's rain pictures: a time list every five
-// minutes and a tile that is one translucent disc, a different colour for
-// each time. Like the real site has been seen to do, it has no tiles at odd
-// zoom levels.
-const png = (size, [r, g, b]) => {
+// minutes and a tile that is one disc, a different colour for each time.
+// Like the real site, it has pictures at even zoom levels only, and answers
+// for any other tile with "200 OK" and a blank picture. The forecast for 30
+// minutes ahead is slow to arrive, to test a picture that lands late.
+const png = (size, colour) => {
+  const [r, g, b] = colour ?? [0, 0, 0];
   const rows = Buffer.alloc(size * (size * 4 + 1));
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const inside = Math.hypot(x - size / 2, y - size / 2) < size * 0.42;
+      const inside = colour !== null && Math.hypot(x - size / 2, y - size / 2) < size * 0.42;
       rows.set(inside ? [r, g, b, 255] : [0, 0, 0, 0], y * (size * 4 + 1) + 1 + x * 4);
     }
   }
@@ -70,6 +72,9 @@ const png = (size, [r, g, b]) => {
 };
 const RAIN_COLOURS = [[160, 210, 255], [33, 140, 255], [0, 65, 255], [250, 245, 0], [255, 153, 0], [255, 40, 0]];
 const rainTiles = RAIN_COLOURS.map((colour) => png(256, colour));
+const blankRainTile = png(256, null);
+const SLOW_RAIN_MINUTES = 30;
+const SLOW_RAIN_MS = 1500;
 const jmaTime = (ms) => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 14);
 const FIVE_MINUTES = 5 * 60000;
 const rainNow = Math.floor(Date.now() / FIVE_MINUTES) * FIVE_MINUTES;
@@ -82,7 +87,7 @@ const rainForecast = Array.from({ length: 12 }, (_, i) => ({
   validtime: jmaTime(rainNow + (12 - i) * FIVE_MINUTES),
   elements: ['hrpns', 'hrpns_nd'],
 }));
-const rainRequests = { lists: 0, tiles: 0, odd: 0 };
+const rainRequests = { lists: 0, tiles: 0, odd: 0, slow: 0 };
 
 const stravaPage = await readFile(join(here, 'site', 'strava.html'));
 const pageImport = await readFile(join(extensionDir, 'content', 'strava', 'page-import.js'), 'utf8');
@@ -143,10 +148,18 @@ const server = http.createServer((req, res) => {
       res.writeHead(400).end('not a rain tile');
     } else if (Number(tile[3]) % 2 === 1) {
       rainRequests.odd++;
-      res.writeHead(404).end('not found');
+      res.writeHead(200, { 'content-type': 'image/png' }).end(blankRainTile);
     } else {
       const minute = Number(tile[2].slice(10, 12));
-      res.writeHead(200, { 'content-type': 'image/png' }).end(rainTiles[(minute / 5) % rainTiles.length]);
+      const send = () => res.writeHead(200, { 'content-type': 'image/png' }).end(rainTiles[(minute / 5) % rainTiles.length]);
+      if (tile[2] === jmaTime(rainNow + SLOW_RAIN_MINUTES * 60000)) {
+        setTimeout(() => {
+          rainRequests.slow++;
+          send();
+        }, SLOW_RAIN_MS);
+      } else {
+        send();
+      }
     }
   } else if (url.pathname === '/notes.txt') {
     res.writeHead(200, {
@@ -534,7 +547,7 @@ try {
       assert.equal(await toggle.isSelected(), false, 'the layer starts switched off');
       assert.equal(await section.isDisplayed(), false);
       await driver.sleep(1000);
-      assert.deepEqual(rainRequests, { lists: 0, tiles: 0, odd: 0 }, 'the rain site was contacted before the layer was switched on');
+      assert.deepEqual(rainRequests, { lists: 0, tiles: 0, odd: 0, slow: 0 }, 'the rain site was contacted before the layer was switched on');
 
       const webgl = await driver.executeScript(
         "return Boolean(document.createElement('canvas').getContext('webgl2'))",
@@ -580,23 +593,28 @@ try {
         await driver.wait(async () => (await data('rainFrame')) === jmaTime(rainNow), 5000);
         assert.match(await label.getText(), /latest$/);
 
-        // Zoomed out to where the site has no tiles of its own, the picture
-        // is cut out of the tiles one level further out.
-        assert.equal(rainRequests.odd, 0, 'an odd zoom level was asked for at the starting zoom');
+        // A picture that arrives late must not cover the one the slider has
+        // moved on to. The forecast for 30 minutes ahead is slow; ask for it,
+        // go straight back to the latest, and wait for the slow one to land.
+        const slowBefore = rainRequests.slow;
+        await move(12 + 6);
+        await driver.sleep(200);
+        await latest.click();
+        await driver.wait(async () => rainRequests.slow > slowBefore, 10000, 'the slow forecast picture was never asked for');
+        await driver.sleep(1500);
+        assert.equal(await data('rainFrame'), jmaTime(rainNow));
+        assert.equal(await data('rainTileFrame'), jmaTime(rainNow), 'a late picture of another time reached the map last');
+
+        // Zoomed out to a level the site has no pictures for, they are cut
+        // out of the level above, and the missing level is never asked for.
+        assert.equal(await data('rainTileZoom'), '10');
         const zoomOut = await driver.findElement(By.css('.maplibregl-ctrl-zoom-out'));
-        for (let i = 0; i < 6 && rainRequests.odd === 0; i++) {
+        for (let i = 0; i < 6 && Number(await data('rainTileZoom')) % 2 === 0; i++) {
           await zoomOut.click();
           await driver.sleep(1200);
         }
-        assert.ok(rainRequests.odd > 0, 'zooming out never reached an odd zoom level');
-        const cut = Number(await data('rainTiles'));
-        const asked = rainRequests.odd;
-        await zoomOut.click();
-        await driver.sleep(600);
-        await driver.findElement(By.css('.maplibregl-ctrl-zoom-in')).click();
-        await driver.wait(async () => Number(await data('rainTiles')) > cut, 15000, 'no picture was cut from the parent tiles');
-        await driver.sleep(1000);
-        assert.equal(rainRequests.odd, asked, 'odd zoom levels were asked for again after they were found missing');
+        assert.equal(Number(await data('rainTileZoom')) % 2, 1, 'zooming out never reached an odd zoom level');
+        assert.equal(rainRequests.odd, 0, 'a zoom level the site has no pictures for was asked for');
         assert.equal(await data('rain'), 'on');
         await screenshot('viewer-rain-wide');
 

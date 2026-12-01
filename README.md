@@ -72,9 +72,9 @@ The pictures are the Japan Meteorological Agency's high-resolution precipitation
 
 What to keep in mind:
 
-- **This has not been tried against the real JMA site yet.** The machine it was built on cannot reach `www.jma.go.jp`, so it was tested against a stand-in site that answers the same addresses. If Rain shows "not available", that is the first thing to suspect.
-- **The addresses are not a documented service.** They are what JMA's own page requests. JMA allows its content to be reused with the source named, but it can change these addresses without notice. They are all in `extension/viewer/rain.js`.
-- **The legend's colours are JMA's standard rain scale as best known**, not read from the pictures. If a colour on the map is not in the legend, the legend is what is wrong.
+- **The addresses are not a documented service.** They are what JMA's own page requests, and they were checked against the live site on 2026-12-01. JMA allows its content to be reused with the source named, but it can change these addresses without notice. If Rain shows "not available", that is the first thing to suspect. They are all in `extension/viewer/rain.js`.
+- **The forecast can be five minutes short.** JMA publishes a new measurement a minute or so before the forecast that goes with it, so the slider sometimes reaches 55 minutes ahead until the next refresh.
+- **JMA has pictures at every second zoom level only.** At the levels in between, the viewer cuts them out of the next level out, so the rain looks a little coarser there.
 - **Zoomed in past about 150 km across, the pictures do not get sharper.** Each rain cell is then drawn as a visible square, which is honest about how fine the data is.
 
 ## Street View
@@ -178,6 +178,6 @@ test/
 - Files without elevation data show no profile yet.
 - Private windows are ignored.
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
-- The rain layer has been tested against a stand-in for JMA's site, not yet against the real one (see [Rain layer](#rain-layer)).
+- The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.
 - Firefox only. The viewer page itself also runs in other browsers, but the download catching relies on Firefox features.
