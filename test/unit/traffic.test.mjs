@@ -212,3 +212,31 @@ test('the credit names the source, its licence and who processed it', () => {
   assert.equal(style.sources[TRAFFIC_SOURCE_ID].attribution, TRAFFIC_ATTRIBUTION);
   for (const l of style.layers) assert.equal(l.minzoom, TRAFFIC_MIN_ZOOM);
 });
+
+test('the roads drawn over another map are thin, see-through and beside the road', async () => {
+  const { trafficBesideLayers, TRAFFIC_BESIDE_HIT_LAYERS } = await import('../../extension/viewer/traffic.js');
+  const layers = trafficBesideLayers({ opacity: 0.5 });
+  assert.deepEqual(layers.map((l) => l.id).sort(), [...TRAFFIC_BESIDE_HIT_LAYERS].sort());
+  for (const layer of layers) {
+    assert.equal(layer.paint['line-opacity'], 0.5);
+    assert.equal(layer.paint['line-offset'][0], 'interpolate');
+  }
+  assert.equal(trafficBesideLayers({ opacity: 5 })[0].paint['line-opacity'], 1);
+  assert.equal(trafficBesideLayers({ opacity: 0 })[0].paint['line-opacity'], 0.2);
+  assert.equal(trafficBesideLayers()[0].paint['line-opacity'], 0.7);
+  assert.deepEqual(validateStyleMin({ ...style, layers }).map((e) => e.message), []);
+  // A busy road's line sits further out than a quiet one's, clear of the road's middle.
+  const roads = layers.find((l) => l.id === 'traffic-roads');
+  const quiet = evaluate(roads.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 500 }, 13);
+  const busy = evaluate(roads.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 20000 }, 13);
+  assert.ok(quiet >= 3 && busy > quiet, `${quiet} ${busy}`);
+  // Its pair sits just as far out on the other side, so the road's middle stays clear.
+  const pair = layers.find((l) => l.id === 'traffic-roads-pair');
+  assert.equal(evaluate(pair.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 20000 }, 13), -busy);
+  const motorways = layers.filter((l) => l.id.startsWith('traffic-motorway'));
+  assert.equal(motorways.length, 2);
+  for (const m of motorways) assert.deepEqual(m.paint['line-dasharray'], [2, 1.5]);
+  // Zoomed out, one line down the middle: no offset, and no second line.
+  assert.equal(evaluate(roads.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 20000 }, 10), 0);
+  for (const id of ['traffic-roads-pair', 'traffic-motorway-pair']) assert.equal(layers.find((l) => l.id === id).minzoom, 12);
+});

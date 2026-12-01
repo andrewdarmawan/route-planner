@@ -668,6 +668,17 @@ try {
 
       await panel.getByLabel('Road traffic').check();
       await until(async () => (await onMap())?.roads > 0, 'no roads from the traffic tiles reached the map');
+      // Drawn beside the road and see-through, and the strength slider changes how much.
+      const roadPaint = () =>
+        strava.evaluate(() => {
+          const map = window.strava.maps.getMap();
+          return { opacity: map.getPaintProperty('route-planner-traffic-roads', 'line-opacity'), offset: map.getPaintProperty('route-planner-traffic-roads', 'line-offset') };
+        });
+      assert.equal((await roadPaint()).opacity, 0.7);
+      assert.ok((await roadPaint()).offset);
+      await panel.getByLabel('Traffic line strength').fill('40');
+      await until(async () => (await roadPaint()).opacity === 0.4, 'the strength slider did not change the lines');
+      await until(async () => (await onMap())?.roads > 0, 'the roads did not come back after the strength changed');
       assert.ok(requests.traffic > before.traffic);
 
       // Blossom, on a day in cherry blossom season: the named tree at the
@@ -699,7 +710,7 @@ try {
       assert.equal(ours.at(-2), 'route-planner-autumn');
       assert.equal(ours.at(-3), 'route-planner-blossom');
       assert.match(state.rainTiles, new RegExp(`^routeplanner://rain/\\d{14}/${jmaTime(rainNow)}/`));
-      const slider = panel.locator('input[type=range]');
+      const slider = panel.getByLabel('Rain picture time');
       await slider.fill(await slider.getAttribute('max'));
       await until(async () => !(await onMap()).rainTiles.includes(`/${jmaTime(rainNow)}/{z}/`), 'the slider did not change the rain picture');
       assert.match(await panel.locator('.rain-label').textContent(), /forecast/i);
