@@ -15,7 +15,9 @@
 import { ext, loadRoute } from './store.js';
 
 export const ROUTE_BUILDER = 'https://www.strava.com/maps/create';
-const STRAVA_PAGES = /^https:\/\/www\.strava\.com\//;
+// Only the route builder itself gets the route: not the heatmap or other
+// pages under /maps/ the tab may wander to while the route waits.
+const ROUTE_BUILDER_PAGES = /^https:\/\/www\.strava\.com\/maps\/create(?:[/?#]|$)/;
 
 const HANDOFF_PREFIX = 'strava-handoff:';
 /** Long enough to sign in to Strava first. */
@@ -42,7 +44,7 @@ export async function openInStrava(routeId, viewerTab = null) {
 }
 
 const fromStravaTab = (sender) =>
-  sender.tab?.id !== undefined && sender.frameId === 0 && STRAVA_PAGES.test(sender.url ?? '');
+  sender.tab?.id !== undefined && sender.frameId === 0 && ROUTE_BUILDER_PAGES.test(sender.url ?? '');
 
 /**
  * The route waiting for the Strava tab that asks, or null.
