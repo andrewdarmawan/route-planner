@@ -1,13 +1,16 @@
 // What the map offers beyond the route: the road traffic layer, the rain
-// layer (wired up in rain-layer.js), the shops layer (shops-layer.js), and a
-// popup for the spot that was clicked, with a link to Street View and, when
-// those layers are on, the shop there and the numbers of the road there. This file is the part that touches the page and
-// the map; what the traffic layer is and how it is drawn lives in traffic.js.
+// layer (wired up in rain-layer.js), the shops layer (shops-layer.js), the
+// seasons layer (seasons-layer.js), and a popup for the spot that was
+// clicked, with a link to Street View and, when those layers are on, the
+// shop or the trees there and the numbers of the road there. This file is
+// the part that touches the page and the map; what the traffic layer is and
+// how it is drawn lives in traffic.js.
 
 import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 
 import { $, element, setting, showLegendSection } from './dom.js';
 import { initRain } from './rain-layer.js';
+import { initSeasons, seasonPopupContent } from './seasons-layer.js';
 import { initShops, shopPopupContent } from './shops-layer.js';
 import { googleMapsUrl, googleZoom } from '../lib/google-maps.js';
 import { streetViewUrl } from './streetview.js';
@@ -132,6 +135,13 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
       if (popup?.getElement()?.querySelector('.shop-popup')) popup.remove();
     },
   });
+  const seasons = initSeasons(mapReady, {
+    toast,
+    // A popup about a spot goes when the layer does, or shows another day.
+    onChange: () => {
+      if (popup?.getElement()?.querySelector('.season-popup')) popup.remove();
+    },
+  });
 
   // For development and for anyone hosting their own copy of the tiles.
   const url = setting.get('traffic-url') || TRAFFIC_TILES_URL;
@@ -177,9 +187,10 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
   mapReady.then((map) => {
     let waiting = null;
 
-    function openPopup(lngLat, feature, heading, shop) {
+    function openPopup(lngLat, feature, heading, shop, season) {
       const box = element('div', 'spot-popup');
       if (shop) box.append(shopPopupContent(shop));
+      if (season) box.append(seasonPopupContent(season));
       if (feature) box.append(roadPopupContent(describeRoad(feature.properties)));
       const links = element('div', 'out-links');
       for (const link of [streetViewLink(lngLat, heading), googleMapsLink(lngLat, map.getZoom())]) {
@@ -206,10 +217,11 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
       // Looked up now, while the map is as it was when clicked.
       const [feature] = roadsAt(map, event.point);
       const shop = shops.at(map, event.point);
+      const season = seasons.at(map, event.point);
       const heading = routeHeadingAt(event);
       const { lngLat } = event;
       // Wait to see whether this turns out to be a double-click.
-      waiting = setTimeout(() => openPopup(lngLat, feature, heading, shop), DOUBLE_CLICK_MS);
+      waiting = setTimeout(() => openPopup(lngLat, feature, heading, shop, season), DOUBLE_CLICK_MS);
     });
     map.on('dblclick', () => clearTimeout(waiting));
 
@@ -224,7 +236,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
       requestAnimationFrame(() => {
         const { point } = pending;
         pending = null;
-        map.getCanvas().style.cursor = roadsAt(map, point).length || shops.at(map, point) ? 'pointer' : '';
+        map.getCanvas().style.cursor = roadsAt(map, point).length || shops.at(map, point) || seasons.at(map, point) ? 'pointer' : '';
       });
     });
   });
@@ -278,7 +290,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
     }
     if (!onMap(map)) return;
     for (const id of layerIds) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-    if (!on && popup?.getElement()?.querySelector('.road-popup:not(.shop-popup)')) popup.remove();
+    if (!on && popup?.getElement()?.querySelector('.road-popup:not(.shop-popup):not(.season-popup)')) popup.remove();
     delete document.body.dataset.trafficRoads;
     document.body.dataset.traffic = on ? 'on' : 'off';
   }

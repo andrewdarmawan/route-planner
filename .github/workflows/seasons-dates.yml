@@ -1,0 +1,113 @@
+# Builds the dates file of the viewer's seasons layer and puts it on the
+# `data` branch, where the viewer downloads it from.
+#
+# Once a day it reads the Japan Meteorological Agency's six pages of this
+# season's cherry blossom and autumn leaves (生物季節観測の情報), which give
+# the usual and the observed dates for 58 cities, and writes one small file.
+# The agency allows reuse with the source named. Nothing is published when
+# nothing has changed, which is most days outside spring and autumn.
+#
+# On a pull request it only builds, so a change to the reading of the pages
+# can be checked before it is merged.
+
+name: Seasons dates
+
+on:
+  schedule:
+    # 00:40 UTC each day, 09:40 in Japan: after the agency's morning update.
+    - cron: '40 0 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/seasons/build.mjs'
+      - 'scripts/seasons/jma.mjs'
+      - 'extension/viewer/seasons.js'
+      - '.github/workflows/seasons-dates.yml'
+  pull_request:
+    paths:
+      - 'scripts/seasons/build.mjs'
+      - 'scripts/seasons/jma.mjs'
+      - 'extension/viewer/seasons.js'
+      - '.github/workflows/seasons-dates.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seasons-dates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Read the agency's pages and write the dates file
+        # The minimums stop a page that has changed its layout, or an error
+        # page, from replacing a good file: the agency watches cherry trees
+        # in 58 cities and maples and ginkgos in about 50.
+        run: |
+          set -o pipefail
+          mkdir out
+          node scripts/seasons/build.mjs dates out/seasons-dates-japan.json \
+            --min sakura=50 --min maple=30 --min ginkgo=30 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seasons-dates
+          path: out/seasons-dates-japan.json
+          retention-days: 14
+
+  publish:
+    # From the main branch only: a pull request builds the file but cannot replace the published one.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # One at a time with shops-data.yml, which puts its own files on the same branch.
+    concurrency:
+      group: data-branch
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: seasons-dates
+          path: out
+
+      - name: Put the file on the data branch
+        # One commit that replaces the last. The files this job does not
+        # build (the shops and the seasons spots) are carried over as they are.
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          mkdir site
+          cd site
+          git init --quiet --initial-branch=data
+          if git ls-remote --exit-code --heads "$remote" data > /dev/null; then
+            git fetch --quiet --depth 1 "$remote" data
+            git archive FETCH_HEAD | tar -x
+          fi
+          # The same dates as are there already, apart from when they were read?
+          same() { diff <(jq --sort-keys 'del(.generated)' "$1") <(jq --sort-keys 'del(.generated)' "$2") > /dev/null; }
+          if [ -f seasons-dates-japan.json ] && same seasons-dates-japan.json ../out/seasons-dates-japan.json; then
+            echo "Nothing has changed since the last time. Nothing published." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cp ../out/seasons-dates-japan.json .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet --message "Seasons dates from the Japan Meteorological Agency, $(date -u +%Y-%m-%d)"
+          git push --force "$remote" data

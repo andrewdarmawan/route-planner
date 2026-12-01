@@ -35,6 +35,10 @@
         <input id="shops-toggle" type="checkbox" />
         <span>Shops</span>
       </label>
+      <label class="toggle" title="Show cherry blossom and autumn colour spots, and what they look like on a day you choose">
+        <input id="seasons-toggle" type="checkbox" />
+        <span>Seasons</span>
+      </label>
       <button id="show-file" type="button" hidden>Show in folder</button>
       <button id="open-in-strava" type="button" hidden title="Open this route in Strava's route builder. Strava keeps it only if you click Save there.">Open in Strava</button>
       <input id="file-input" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden />
@@ -61,6 +65,16 @@
         <ul id="shops-list"></ul>
         <p id="shops-zoom-hint" class="hint" hidden>Zoom in to see the shops.</p>
         <p><span id="shops-data-note"></span> Click a badge for its name and hours.</p>
+      </section>
+      <section id="legend-seasons" hidden>
+        <h2>Blossom and autumn leaves</h2>
+        <div class="seasons-day">
+          <input id="seasons-day" type="date" aria-label="The day to show" />
+          <button id="seasons-today" type="button" title="Go back to today">Today</button>
+        </div>
+        <ul id="seasons-list"></ul>
+        <p>Brighter and bigger dots are nearer their best on that day; grey ones are out of season. Dates are estimates from the weather agency's cities. Click a dot for its dates.</p>
+        <p id="seasons-data-note"></p>
       </section>
     </aside>
 

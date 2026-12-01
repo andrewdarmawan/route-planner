@@ -13,13 +13,14 @@
 
 export const SHOPS_DATA_URL = 'https://raw.githubusercontent.com/andrewdarmawan/route-planner/data/shops-japan.json';
 
+import { OSM_ATTRIBUTION } from './credits.js';
+
 /** The layout of the data file. Bumped when the layout changes. */
 export const SHOPS_FORMAT = 1;
 
 // OpenStreetMap's data is under the Open Database License, which asks for
 // this credit wherever the data is shown.
-export const SHOPS_ATTRIBUTION =
-  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
+export const SHOPS_ATTRIBUTION = OSM_ATTRIBUTION;
 
 const tagText = (tags, keys) =>
   keys

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { Builder, By, until } from 'selenium-webdriver';
 import firefox from 'selenium-webdriver/firefox.js';
 
-import { extensionDir, fixture, gpx, JAPANESE_NAME, jmaTime, pageImport, rainNow, requests, root, server, site } from './site.mjs';
+import { extensionDir, fixture, gpx, JAPANESE_NAME, jmaTime, pageImport, rainNow, requests, root, seasonsSpotCount, server, site } from './site.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const artifacts = join(here, '.tmp');
@@ -573,6 +573,140 @@ try {
       assert.equal(await driver.findElement(By.id('legend')).isDisplayed(), false);
     } finally {
       await driver.executeScript("localStorage.removeItem('shops-url'); localStorage.removeItem('shops');");
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('the seasons layer shows each spot as it looks on the chosen day, and a clicked spot gives its dates', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    // Point the layer at the test website instead of the real data files.
+    await driver.executeScript(
+      "localStorage.setItem('seasons-spots-url', arguments[0]); localStorage.setItem('seasons-dates-url', arguments[1]);",
+      `${site}seasons-spots-japan.json`,
+      `${site}seasons-dates-japan.json`,
+    );
+    await driver.navigate().refresh();
+    try {
+      await driver.findElement(By.id('file-input')).sendKeys(fixture);
+      await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+      const toggle = await driver.findElement(By.id('seasons-toggle'));
+      const section = await driver.findElement(By.id('legend-seasons'));
+      const data = (name) => driver.executeScript('return document.body.dataset[arguments[0]]', name);
+      const showDay = async (iso) => {
+        await driver.executeScript(
+          "const box = document.getElementById('seasons-day'); box.value = arguments[0]; box.dispatchEvent(new Event('change', { bubbles: true }));",
+          iso,
+        );
+        await driver.wait(until.elementLocated(By.css(`body[data-seasons-day="${iso}"]`)), 5000);
+      };
+      assert.equal(await toggle.isSelected(), false, 'the layer starts switched off');
+      assert.equal(await section.isDisplayed(), false);
+      await driver.sleep(1000);
+      assert.deepEqual(requests.seasons, { spots: 0, dates: 0 }, 'the seasons data was downloaded before the layer was switched on');
+
+      const webgl = await driver.executeScript(
+        "return Boolean(document.createElement('canvas').getContext('webgl2'))",
+      );
+      if (webgl) await driver.wait(until.elementLocated(By.css('body[data-map="ready"]')), 15000);
+
+      await toggle.click();
+      await driver.wait(until.elementIsVisible(section), 5000);
+      assert.equal((await driver.findElements(By.css('#seasons-list li'))).length, 3);
+      // The day shown starts at today, in Japan.
+      const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+      assert.equal(await driver.findElement(By.id('seasons-day')).getAttribute('value'), today);
+      assert.equal(await driver.findElement(By.id('seasons-today')).isEnabled(), false);
+
+      if (!webgl) {
+        console.log('        (this Firefox has no WebGL, so the spots themselves were not checked; try HEADED=1)');
+      } else {
+        await driver.wait(until.elementLocated(By.css('body[data-seasons="on"]')), 10000);
+        assert.deepEqual(requests.seasons, { spots: 1, dates: 1 });
+        // A hill of cherry trees, a named tree, a park, a row of ginkgos and a maple valley.
+        assert.equal(seasonsSpotCount, 5);
+        assert.equal(await data('seasonsCount'), '5');
+        await driver.wait(async () => Number(await data('seasonsDrawn')) === 5, 15000, 'the spots never reached the map');
+        assert.match(await driver.findElement(By.id('seasons-data-note')).getText(), /Trees from OpenStreetMap, 30 Nov 2026/);
+        const credit = await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText();
+        assert.match(credit, /OpenStreetMap contributors/);
+        assert.match(credit, /出典：気象庁ホームページ/);
+        assert.match(credit, /国土地理院/);
+
+        // 2 April 2027: the city nearby bloomed three days early. The tree
+        // and the park down here are in full bloom; the hill, 600 m up, is not yet.
+        await showDay('2027-04-02');
+        assert.equal(await data('seasonsBest'), '2,0,0');
+        assert.match(await driver.findElement(By.css('#seasons-list li:first-child')).getText(), /Cherry blossom\s*2 at their best/);
+        assert.equal(await driver.findElement(By.id('seasons-today')).isEnabled(), true);
+        await driver.wait(async () => Number(await data('seasonsDrawn')) === 5, 15000);
+        await driver.sleep(500);
+        await screenshot('viewer-seasons');
+
+        // The made-up named cherry tree is on the route's start. The start dot lets clicks through.
+        const [x, y] = await driver.executeScript(
+          `const r = document.querySelector('.marker-start').getBoundingClientRect();
+           return [r.left + r.width / 2, r.top + r.height / 2];`,
+        );
+        const clickStart = () => driver.actions().move({ x: Math.round(x), y: Math.round(y) }).click().perform();
+        await clickStart();
+        const popup = await driver.wait(until.elementLocated(By.css('.spot-popup .season-popup')), 5000);
+        const text = await popup.getText();
+        assert.match(text, /試験の一本桜/);
+        assert.match(text, /Cherry blossom/);
+        assert.match(text, /Full bloom on 2 Apr/);
+        assert.match(text, /Blooms about 2\d Mar/);
+        assert.match(text, /Worked out from 熊谷, 3\d km away\. The cities nearby that have reported are running 3 days early this season\./);
+        assert.match(text, /A single tree with a name of its own/);
+        assert.equal(await popup.findElement(By.css('a')).getAttribute('href'), 'https://www.openstreetmap.org/node/201');
+        // Street View and Google Maps are still offered for the same spot.
+        assert.equal((await driver.findElements(By.css('.spot-popup a.street-view'))).length, 1);
+        assert.equal((await driver.findElements(By.css('.spot-popup a.google-maps'))).length, 1);
+        await screenshot('viewer-seasons-popup');
+
+        // Another day: the popup, which was about the day before, goes. In
+        // late November the maple valley is at its best and the cherries are grey.
+        await showDay('2026-11-22');
+        assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 0, 'the popup stayed after the day was changed');
+        assert.equal(await data('seasonsBest'), '0,0,1');
+        await driver.wait(async () => Number(await data('seasonsDrawn')) === 5, 15000);
+        await clickStart();
+        const later = await driver.wait(until.elementLocated(By.css('.spot-popup .season-popup')), 5000);
+        // The cherry tree is grey, and its popup looks ahead to the coming spring.
+        assert.match(await later.getText(), /Out of season on 22 Nov[\s\S]*Blooms about 2\d Mar/);
+        await screenshot('viewer-seasons-autumn');
+
+        // "Today" goes back.
+        await driver.findElement(By.id('seasons-today')).click();
+        await driver.wait(until.elementLocated(By.css(`body[data-seasons-day="${today}"]`)), 5000);
+        assert.equal(await driver.findElement(By.id('seasons-today')).isEnabled(), false);
+
+        // Switching the layer off takes a spot's popup with it.
+        await clickStart();
+        await driver.wait(until.elementLocated(By.css('.spot-popup .season-popup')), 5000);
+        await driver.findElement(By.id('seasons-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-seasons="off"]')), 5000);
+        assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 0, 'the popup stayed after the layer was switched off');
+        await driver.findElement(By.id('seasons-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-seasons="on"]')), 5000);
+
+        // Switched on, it stays on for the next route, and off and on again does not download twice.
+        await driver.navigate().refresh();
+        await driver.wait(until.elementLocated(By.css('body[data-seasons="on"]')), 10000);
+        assert.equal(await driver.findElement(By.id('seasons-toggle')).isSelected(), true);
+        const downloads = { ...requests.seasons };
+        await driver.findElement(By.id('seasons-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-seasons="off"]')), 5000);
+        await driver.findElement(By.id('seasons-toggle')).click();
+        await driver.wait(until.elementLocated(By.css('body[data-seasons="on"]')), 5000);
+        assert.deepEqual(requests.seasons, downloads, 'the data was downloaded again for a second switch-on');
+      }
+
+      await driver.findElement(By.id('seasons-toggle')).click();
+      await driver.wait(until.elementLocated(By.css('body[data-seasons="off"]')), 5000);
+      assert.equal(await driver.findElement(By.id('legend')).isDisplayed(), false);
+    } finally {
+      await driver.executeScript("localStorage.removeItem('seasons-spots-url'); localStorage.removeItem('seasons-dates-url'); localStorage.removeItem('seasons');");
     }
     await closeTabAndReturn(siteHandle);
   });

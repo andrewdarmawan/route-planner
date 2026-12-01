@@ -17,6 +17,7 @@ import {
   requestSaveRoute,
   setAutoOpen,
 } from '../lib/store.js';
+import { OSM_ATTRIBUTION } from './credits.js';
 import { GpxError, analyse, decodeGpxBytes, gradientAt, markerIntervalKm, nearestOnRoute, parseGpx } from './gpx.js';
 import { initOverlays } from './overlays.js';
 import { ElevationProfile } from './profile.js';
@@ -28,8 +29,6 @@ const GSI_ATTRIBUTION =
 // GSI's aerial photo tiles of zoom 9 to 13 are made from satellite images,
 // and GSI asks for their sources to be named as well.
 const GSI_PHOTO_WIDE_ATTRIBUTION = `${GSI_ATTRIBUTION}（データソース：Landsat8画像（GSI,TSIC,GEO Grid/AIST）, Landsat8画像（courtesy of the U.S. Geological Survey）, 海底地形（GEBCO））`;
-const OSM_ATTRIBUTION =
-  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
 
 const GSI_TILES = 'https://cyberjapandata.gsi.go.jp/xyz';
 

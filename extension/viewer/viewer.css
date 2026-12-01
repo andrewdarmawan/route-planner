@@ -714,3 +714,68 @@ button.primary {
 .shop-popup a {
   color: #1c6fd4;
 }
+
+/* Seasons: the day shown, and a dot for each kind of tree */
+
+.seasons-day {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.seasons-day input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.seasons-day button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.seasons-day button:disabled {
+  opacity: 0.5;
+  cursor: default;
+  border-color: var(--border);
+}
+
+#legend .season-dot,
+.season-popup .stage i {
+  flex: none;
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+#legend #seasons-list small {
+  margin-left: auto;
+}
+
+.season-popup .stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 4px;
+}
+
+.season-popup .stage b {
+  font-weight: 600;
+}
+
+.season-popup .dates {
+  margin: 4px 0;
+}
+
+.season-popup a {
+  color: #1c6fd4;
+}

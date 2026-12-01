@@ -346,6 +346,69 @@ try {
     await page.close();
   });
 
+  await step('the seasons layer shows each spot as it looks on the chosen day, and a clicked spot gives its dates', async () => {
+    const page = await openViewer();
+    await page.evaluate(
+      ([spots, dates]) => {
+        localStorage.setItem('seasons-spots-url', spots);
+        localStorage.setItem('seasons-dates-url', dates);
+      },
+      [`${site}seasons-spots-japan.json`, `${site}seasons-dates-japan.json`],
+    );
+    await page.reload();
+    try {
+      await openFixture(page);
+      await sleep(500);
+      assert.deepEqual(requests.seasons, { spots: 0, dates: 0 }, 'the seasons data was downloaded before the layer was switched on');
+      await page.click('#seasons-toggle');
+      await page.waitForSelector('body[data-seasons="on"]', { timeout: 10000 });
+      assert.equal(await data(page, 'seasonsCount'), '5');
+      await until(async () => Number(await data(page, 'seasonsDrawn')) === 5, 'the spots never reached the map');
+      assert.deepEqual(requests.seasons, { spots: 1, dates: 1 });
+
+      // 2 April 2027: the tree and the park are in full bloom; the hill, 600 m up, is not yet.
+      await page.fill('#seasons-day', '2027-04-02');
+      await page.waitForSelector('body[data-seasons-day="2027-04-02"]', { timeout: 5000 });
+      assert.equal(await data(page, 'seasonsBest'), '2,0,0');
+      await until(async () => Number(await data(page, 'seasonsDrawn')) === 5, 'the spots never came back after the day was changed');
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-seasons.png') });
+      const start = await page.locator('.marker-start').boundingBox();
+      await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+      const popup = page.locator('.spot-popup .season-popup');
+      await popup.waitFor({ timeout: 5000 });
+      assert.match(await popup.innerText(), /試験の一本桜[\s\S]*Full bloom on 2 Apr[\s\S]*Blooms about 2\d Mar[\s\S]*Worked out from 熊谷[\s\S]*3 days early/);
+      assert.equal(await popup.locator('a').getAttribute('href'), 'https://www.openstreetmap.org/node/201');
+
+      // Another day takes the popup, which was about the day before, with it.
+      await page.fill('#seasons-day', '2026-11-22');
+      await page.waitForSelector('body[data-seasons-day="2026-11-22"]', { timeout: 5000 });
+      assert.equal(await page.locator('.spot-popup').count(), 0);
+      assert.equal(await data(page, 'seasonsBest'), '0,0,1');
+      await page.click('#seasons-today');
+      await until(async () => (await page.locator('#seasons-today').isDisabled()), '"Today" did not go back to today');
+
+      // The credits show while the layer does, and go with it.
+      const credit = () => page.locator('.maplibregl-ctrl-attrib').innerText();
+      assert.match(await credit(), /出典：気象庁ホームページ[\s\S]*国土地理院 標高タイル/);
+      // On the OpenStreetMap base map its credit is shown once, not once for the map and once for the layer.
+      await page.selectOption('#basemap', 'osm');
+      await until(async () => /OpenStreetMap contributors/.test(await credit()), 'the OpenStreetMap credit never showed');
+      await sleep(500);
+      assert.equal((await credit()).match(/OpenStreetMap contributors/g).length, 1, await credit());
+      await page.selectOption('#basemap', 'gsi-pale');
+      await page.click('#seasons-toggle');
+      await page.waitForSelector('body[data-seasons="off"]', { timeout: 5000 });
+      await until(async () => !/気象庁/.test(await credit()), 'the credit stayed after the layer was switched off');
+    } finally {
+      await page.evaluate(() => {
+        localStorage.removeItem('seasons-spots-url');
+        localStorage.removeItem('seasons-dates-url');
+        localStorage.removeItem('seasons');
+      });
+    }
+    await page.close();
+  });
+
   await step('OpenStreetMap tile requests from the viewer name the app, and no others do', async () => {
     // The rule is kept by the browser, so it applies with the worker asleep.
     const page = await openViewer();
