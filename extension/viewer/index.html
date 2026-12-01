@@ -24,6 +24,7 @@
         <select id="basemap"></select>
       </label>
       <button id="show-file" type="button" hidden>Show in folder</button>
+      <button id="open-in-strava" type="button" hidden title="Open this route in Strava's route builder. Strava keeps it only if you click Save there.">Open in Strava</button>
       <input id="file-input" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden />
     </div>
 
@@ -51,5 +52,6 @@
     <div id="toast" role="status" hidden></div>
 
     <script type="module" src="viewer.js"></script>
+    <script type="module" src="strava.js"></script>
   </body>
 </html>

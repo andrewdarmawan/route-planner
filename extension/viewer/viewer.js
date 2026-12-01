@@ -467,6 +467,9 @@ function showRoute(text, { fileName = null, download = null } = {}) {
 async function openText(text, fileName) {
   try {
     const shown = showRoute(text, { fileName });
+    // The address names the route on screen. Until this one is saved, it
+    // names none, so nothing acts on the previous route by mistake.
+    history.replaceState(null, '', location.pathname);
     if (hasStorage) {
       const id = await requestSaveRoute({ text, fileName });
       await requestDescribeRoute(id, shown);
