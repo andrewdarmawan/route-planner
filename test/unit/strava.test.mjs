@@ -53,9 +53,25 @@ test('the route builder opens next to the viewer and gets the route once', async
 
   const route = await fake.send({ type: 'strava-take-handoff' }, stravaSender(tabId));
   assert.deepEqual(route, { text: gpx, fileName: 'loop.gpx' });
+  assert.equal(await fake.send({ type: 'strava-handoff-done' }, stravaSender(tabId)), true);
 
   // A reload of the same tab does not import it a second time.
   assert.equal(await fake.send({ type: 'strava-take-handoff' }, stravaSender(tabId)), null);
+});
+
+test('a route that could not load, say behind a sign-in, waits for the next load', async () => {
+  const tabId = await openInStrava(await savedRoute());
+  assert.ok(await fake.send({ type: 'strava-take-handoff' }, stravaSender(tabId)));
+  // No "done": the page could not load it.
+  assert.ok(await fake.send({ type: 'strava-take-handoff' }, stravaSender(tabId)));
+});
+
+test('only the Strava tab it was meant for can mark a route loaded', async () => {
+  const tabId = await openInStrava(await savedRoute());
+  assert.equal(await fake.send({ type: 'strava-handoff-done' }, stravaSender(tabId + 1)), true);
+  assert.equal(await fake.send({ type: 'strava-handoff-done' }, stravaSender(tabId, 'https://evil.example/maps/create')), false);
+  assert.equal(fake.send({ type: 'strava-handoff-done' }, viewerSender), undefined);
+  assert.ok(await fake.send({ type: 'strava-take-handoff' }, stravaSender(tabId)));
 });
 
 test('only the tab that was opened for it gets the route', async () => {

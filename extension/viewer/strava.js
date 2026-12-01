@@ -11,6 +11,16 @@ const button = document.getElementById('open-in-strava');
 
 const currentRouteId = () => new URLSearchParams(location.search).get('id');
 
+function showProblem(message) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.hidden = false;
+  setTimeout(() => {
+    if (toast.textContent === message) toast.hidden = true;
+  }, 7000);
+}
+
 function update() {
   button.hidden = !(hasStorage && document.body.dataset.route === 'ready');
 }
@@ -32,7 +42,7 @@ if (button && hasStorage) {
       await ext.runtime.sendMessage({ type: 'open-in-strava', id });
     } catch (error) {
       console.error('Could not open the route in Strava', error);
-      button.title = 'This route could not be sent to Strava. Open it again and retry.';
+      showProblem('This route could not be sent to Strava. Open the file again and retry.');
     } finally {
       button.disabled = false;
     }

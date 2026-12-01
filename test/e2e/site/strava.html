@@ -13,6 +13,10 @@
         menu      an "Upload" button opens a menu whose "Import GPX" entry adds a
                   file input to a dialog and clicks it; a link that would leave the
                   page also says "Import"
+        decoys    "Export GPX" comes before the upload button, and a hidden photo
+                  input is on the page; neither may get the file
+        elsewhere the upload button turns the page into another page in place,
+                  which has a file input for GPX files of its own
         none      no upload control at all
     -->
     <div id="panel"></div>
@@ -55,6 +59,26 @@
           panel.append(input);
         } else if (variant === 'detached') {
           button('⇪', () => fileInput().click(), { aria: 'Upload' });
+        } else if (variant === 'decoys') {
+          button('Export GPX', () => {
+            document.body.dataset.wrongButton = 'export';
+          });
+          const photos = fileInput();
+          photos.accept = 'image/*';
+          photos.hidden = true;
+          photos.addEventListener('change', () => {
+            document.body.dataset.wrongButton = 'photo input';
+          });
+          panel.append(photos);
+          button('Upload', () => fileInput().click());
+        } else if (variant === 'elsewhere') {
+          button('Upload', () => {
+            history.pushState(null, '', '/upload/select');
+            panel.replaceChildren();
+            const input = fileInput();
+            input.hidden = true;
+            panel.append(input);
+          });
         } else if (variant === 'menu') {
           const leave = document.createElement('a');
           leave.href = '/elsewhere';

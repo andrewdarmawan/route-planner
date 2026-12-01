@@ -28,19 +28,30 @@
   const post = (message) => window.postMessage({ [TAG]: 'page', ...message }, ORIGIN);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  const acceptsGpx = (input) => /gpx|xml|\*/i.test(input.accept ?? '') || input.accept === '';
+  /**
+   * Whether a file input would take a GPX file: it accepts anything, or names
+   * GPX or XML among its types. "image/*" and the like do not count.
+   */
+  function acceptsGpx(input) {
+    const types = String(input.accept ?? '')
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    return types.length === 0 || types.some((t) => t === '*/*' || /gpx|xml/.test(t));
+  }
   const fileInputs = () => [...document.querySelectorAll('input[type="file"]')].filter((i) => !i.disabled);
 
   /** The page's input that should get the file, if there is one yet. */
   function findInput({ anyFileInput }) {
     const inputs = fileInputs();
-    const gpx = inputs.find((i) => /gpx/i.test(i.accept ?? ''));
+    const gpx = inputs.find((i) => /gpx/i.test(i.accept ?? '') && acceptsGpx(i));
     if (gpx) return gpx;
     if (!anyFileInput) return null;
     return inputs.find(acceptsGpx) ?? null;
   }
 
   const UPLOAD_WORDS = /\b(upload|import)\b|gpx/i;
+  const NOT_UPLOAD_WORDS = /activit|photo|image|avatar|video|export|download|share|send|print/i;
 
   function describe(el) {
     return [
@@ -70,9 +81,9 @@
       if (el.closest('[data-route-planner]')) continue;
       // A link that goes to another page would take the route builder away.
       if (el.localName === 'a' && el.hasAttribute('href') && !/^(#|javascript:)/i.test(el.getAttribute('href'))) continue;
-      // Leave "Upload activity" and the like alone.
+      // Leave "Upload activity", "Export GPX" and the like alone.
       const words = describe(el);
-      if (UPLOAD_WORDS.test(words) && !/activit|photo|image|avatar|video/i.test(words)) return el;
+      if (UPLOAD_WORDS.test(words) && !NOT_UPLOAD_WORDS.test(words)) return el;
     }
     return null;
   }
@@ -94,7 +105,7 @@
     const { click, showPicker } = proto;
     const intercept = (original) =>
       function intercepted(...args) {
-        if (this.type === 'file') {
+        if (this.type === 'file' && acceptsGpx(this) && stillHere()) {
           feed(this, file);
           onFed();
           return undefined;
@@ -110,10 +121,15 @@
   }
 
   let busy = false;
+  // The page the import started on. A click that takes the page somewhere
+  // else in place (an activity upload, say) ends the import there.
+  let startPath = null;
+  const stillHere = () => location.pathname === startPath;
 
   async function importGpx(text, fileName) {
     const name = /\.gpx$/i.test(fileName ?? '') ? fileName : `${fileName || 'route'}.gpx`;
     const file = new File([text], name, { type: 'application/gpx+xml' });
+    startPath = location.pathname;
 
     let fed = false;
     const restore = catchFilePicker(file, () => {
@@ -124,6 +140,7 @@
       const deadline = Date.now() + GIVE_UP_MS;
       while (Date.now() < deadline) {
         if (fed) return { ok: true, reason: 'picker' };
+        if (!stillHere()) return { ok: false, reason: 'left-page' };
         const input = findInput({ anyFileInput: clicked.size > 0 });
         if (input) {
           feed(input, file);

@@ -8,7 +8,9 @@
 // until Save is clicked there.
 //
 // The route waits in session storage, which content scripts cannot read, and
-// is handed out once, only to the tab it was meant for.
+// is handed only to the tab it was meant for. It stays there until the page
+// reports it loaded, so a route builder that first asks for a sign-in gets it
+// after the sign-in; once loaded, a reload does not load it again.
 
 import { ext, loadRoute } from './store.js';
 
@@ -39,22 +41,31 @@ export async function openInStrava(routeId, viewerTab = null) {
   return tab.id;
 }
 
+const fromStravaTab = (sender) =>
+  sender.tab?.id !== undefined && sender.frameId === 0 && STRAVA_PAGES.test(sender.url ?? '');
+
 /**
- * The route waiting for the Strava tab that asks, or null. Each route is
- * handed out once.
+ * The route waiting for the Strava tab that asks, or null.
  * @returns {Promise<{text: string, fileName: string|null}|null>}
  */
 export async function takeHandoff(sender) {
-  const tabId = sender.tab?.id;
-  if (tabId === undefined || sender.frameId !== 0 || !STRAVA_PAGES.test(sender.url ?? '')) return null;
-  const key = handoffKey(tabId);
+  if (!fromStravaTab(sender)) return null;
+  const key = handoffKey(sender.tab.id);
   const { [key]: handoff = null } = await ext.storage.session.get(key);
   if (!handoff) return null;
-  await ext.storage.session.remove(key);
-  if (Date.now() - handoff.at > HANDOFF_TTL_MS) return null;
-  const route = await loadRoute(handoff.routeId);
-  if (!route) return null;
+  const route = Date.now() - handoff.at > HANDOFF_TTL_MS ? null : await loadRoute(handoff.routeId);
+  if (!route) {
+    await ext.storage.session.remove(key);
+    return null;
+  }
   return { text: route.text, fileName: route.fileName ?? null };
+}
+
+/** The route builder loaded the route: do not hand it out again. */
+export async function finishHandoff(sender) {
+  if (!fromStravaTab(sender)) return false;
+  await ext.storage.session.remove(handoffKey(sender.tab.id));
+  return true;
 }
 
 /** Answer the viewer's and Strava pages' messages about handoffs. */
@@ -67,6 +78,9 @@ export function listenForStravaHandoffs({ fromOwnPage }) {
       case 'strava-take-handoff':
         if (fromOwnPage(sender)) return undefined;
         return takeHandoff(sender);
+      case 'strava-handoff-done':
+        if (fromOwnPage(sender)) return undefined;
+        return finishHandoff(sender);
       default:
         return undefined;
     }

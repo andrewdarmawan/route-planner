@@ -116,6 +116,7 @@
     const ready = await whenPageReady();
     const result = ready ? await importIntoPage(route) : { ok: false, reason: 'no-page-script' };
     if (result.ok) {
+      ext.runtime.sendMessage({ type: 'strava-handoff-done' }).catch(() => {});
       showNote(`Loaded ${name}. Strava keeps it only if you click Save.`, { hideAfterMs: 8000 });
     } else {
       showNote(

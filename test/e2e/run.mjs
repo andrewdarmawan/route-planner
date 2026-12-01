@@ -377,7 +377,7 @@ try {
   };
   const received = async () => JSON.parse(await driver.executeScript('return document.body.dataset.received || "null"'));
 
-  for (const variant of ['input', 'detached', 'menu']) {
+  for (const variant of ['input', 'detached', 'menu', 'decoys']) {
     await step(`the route builder's upload gets the file (${variant})`, async () => {
       await driver.manage().setTimeouts({ script: 30000 });
       const result = await tryImport(variant);
@@ -390,6 +390,13 @@ try {
       assert.equal(await driver.executeScript('return document.body.dataset.wrongButton || null'), null);
     });
   }
+
+  await step('a click that turns the page into another page stops the import', async () => {
+    const result = await tryImport('elsewhere');
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'left-page');
+    assert.equal(await received(), null);
+  });
 
   await step('a route builder without an upload control is reported, not guessed at', async () => {
     const result = await tryImport('none');
