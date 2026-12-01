@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GPX download test page</title>
+  </head>
+  <body>
+    <h1>GPX download test page</h1>
+    <p><a id="direct" href="/route.gpx">Direct link (server sends it as an attachment)</a></p>
+    <p><button id="blob" type="button">Blob download (built in the page, like an AI chat)</button></p>
+    <p><a id="data" download="data-route.gpx">data: URL download</a></p>
+    <p><a id="once" href="/once.gpx">One-time link (cannot be fetched a second time)</a></p>
+    <p><a id="other" href="/notes.txt">A download that is not a GPX file</a></p>
+    <script>
+      const ready = fetch('/route.gpx?raw=1').then((r) => r.text());
+
+      ready.then((text) => {
+        document.getElementById('data').href =
+          'data:application/gpx+xml;base64,' + btoa(unescape(encodeURIComponent(text)));
+        document.body.dataset.ready = 'yes';
+      });
+
+      document.getElementById('blob').addEventListener('click', async () => {
+        const blob = new Blob([await ready], { type: 'application/gpx+xml' });
+        const url = URL.createObjectURL(blob);
+        // A detached link, the way most web apps trigger a download.
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'blob-route.gpx';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      });
+    </script>
+  </body>
+</html>

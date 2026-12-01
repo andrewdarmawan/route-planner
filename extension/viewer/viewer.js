@@ -1,0 +1,604 @@
+// The GPX viewer page: a map, the route, its totals and an elevation profile.
+//
+// It runs as an extension page. It also works as a plain web page (without
+// saved routes), which is how the tests exercise it in other browsers.
+
+import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
+
+import {
+  describeRoute,
+  ext,
+  getAutoOpen,
+  hasStorage,
+  listRecent,
+  loadRoute,
+  MAX_GPX_BYTES,
+  saveRoute,
+  setAutoOpen,
+} from '../lib/store.js';
+import { GpxError, analyse, gradientAt, markerIntervalKm, parseGpx } from './gpx.js';
+import { ElevationProfile } from './profile.js';
+
+const $ = (id) => document.getElementById(id);
+
+const GSI_ATTRIBUTION =
+  '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>';
+
+const BASEMAPS = [
+  {
+    id: 'gsi-pale',
+    label: 'GSI pale',
+    tiles: ['https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'],
+    minzoom: 2,
+    maxzoom: 18,
+    attribution: GSI_ATTRIBUTION,
+  },
+  {
+    id: 'gsi-std',
+    label: 'GSI standard',
+    tiles: ['https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png'],
+    minzoom: 2,
+    maxzoom: 18,
+    attribution: GSI_ATTRIBUTION,
+  },
+  {
+    id: 'gsi-photo',
+    label: 'GSI aerial photo',
+    tiles: ['https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'],
+    minzoom: 2,
+    maxzoom: 18,
+    attribution: GSI_ATTRIBUTION,
+  },
+  {
+    id: 'osm',
+    label: 'OpenStreetMap',
+    tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+    minzoom: 0,
+    maxzoom: 19,
+    attribution:
+      '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+  },
+];
+
+// GSI tiles only have detail inside Japan.
+const inJapan = ({ minLat, maxLat, minLon, maxLon }) =>
+  minLat > 20 && maxLat < 46.5 && minLon > 122 && maxLon < 154.5;
+
+const state = {
+  map: null,
+  mapReady: null,
+  markers: [],
+  cursorMarker: null,
+  points: null,
+  stats: null,
+  profile: null,
+  downloadId: null,
+  basemapChosen: false,
+};
+
+// ---------------------------------------------------------------- formatting
+
+const number = (value, digits = 0) =>
+  value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+const formatKm = (metres) => number(metres / 1000, metres < 100000 ? 1 : 0);
+
+function formatDuration(seconds) {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  return h > 0 ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
+}
+
+// ------------------------------------------------------------------- the map
+
+function buildStyle(visibleId) {
+  const sources = {};
+  const layers = [{ id: 'background', type: 'background', paint: { 'background-color': '#dde1e5' } }];
+  for (const b of BASEMAPS) {
+    sources[b.id] = {
+      type: 'raster',
+      tiles: b.tiles,
+      tileSize: 256,
+      minzoom: b.minzoom,
+      maxzoom: b.maxzoom,
+      attribution: b.attribution,
+    };
+    layers.push({
+      id: `base-${b.id}`,
+      type: 'raster',
+      source: b.id,
+      layout: { visibility: b.id === visibleId ? 'visible' : 'none' },
+    });
+  }
+  return { version: 8, sources, layers };
+}
+
+function arrowImage() {
+  const size = 28;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(10, 7);
+  ctx.lineTo(18, 14);
+  ctx.lineTo(10, 21);
+  ctx.stroke();
+  return ctx.getImageData(0, 0, size, size);
+}
+
+function initMap(basemapId) {
+  maplibregl.setWorkerUrl(new URL('../vendor/maplibre/maplibre-gl-worker.mjs', import.meta.url).href);
+
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: buildStyle(basemapId),
+    center: [138.5, 36.2],
+    zoom: 5,
+    maxZoom: 19,
+    dragRotate: false,
+    pitchWithRotate: false,
+    attributionControl: { compact: false },
+  });
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+
+  state.map = map;
+  state.mapReady = new Promise((resolve) => {
+    map.on('load', () => {
+      map.addImage('route-arrow', arrowImage(), { pixelRatio: 2 });
+      map.addSource('route', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      });
+      const line = { 'line-cap': 'round', 'line-join': 'round' };
+      map.addLayer({
+        id: 'route-casing',
+        type: 'line',
+        source: 'route',
+        layout: line,
+        paint: { 'line-color': '#ffffff', 'line-width': 8, 'line-opacity': 0.95 },
+      });
+      map.addLayer({
+        id: 'route-line',
+        type: 'line',
+        source: 'route',
+        layout: line,
+        paint: { 'line-color': '#1c6fd4', 'line-width': 5 },
+      });
+      map.addLayer({
+        id: 'route-arrows',
+        type: 'symbol',
+        source: 'route',
+        minzoom: 9,
+        layout: {
+          'symbol-placement': 'line',
+          'symbol-spacing': 110,
+          'icon-image': 'route-arrow',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        },
+      });
+      document.body.dataset.map = 'ready';
+      resolve(map);
+    });
+  });
+
+  let pending = null;
+  map.on('mousemove', (e) => {
+    pending = e;
+    requestAnimationFrame(() => {
+      if (!pending) return;
+      const event = pending;
+      pending = null;
+      hoverFromMap(event);
+    });
+  });
+  map.on('mouseout', () => setCursor(null));
+}
+
+function setBasemap(id) {
+  const chosen = BASEMAPS.find((b) => b.id === id) ?? BASEMAPS[0];
+  $('basemap').value = chosen.id;
+  // The style has to finish loading before its layers can be changed.
+  state.mapReady?.then((map) => {
+    for (const b of BASEMAPS) {
+      map.setLayoutProperty(`base-${b.id}`, 'visibility', b.id === chosen.id ? 'visible' : 'none');
+    }
+  });
+}
+
+function savedBasemap() {
+  try {
+    return localStorage.getItem('basemap');
+  } catch {
+    return null;
+  }
+}
+
+function addMarker(className, point, text) {
+  const el = document.createElement('div');
+  el.className = className;
+  if (text) el.textContent = text;
+  const marker = new maplibregl.Marker({ element: el }).setLngLat([point.lon, point.lat]).addTo(state.map);
+  state.markers.push(marker);
+  return marker;
+}
+
+/** Position along the route at `d` metres, interpolated between points. */
+function positionAt(points, d) {
+  let i = 1;
+  while (i < points.length - 1 && points[i].d < d) i++;
+  const a = points[i - 1];
+  const b = points[i];
+  const t = b.d > a.d ? (d - a.d) / (b.d - a.d) : 0;
+  return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t };
+}
+
+async function drawRoute(gpx, points, stats) {
+  const map = await state.mapReady;
+
+  for (const m of state.markers) m.remove();
+  state.markers = [];
+
+  map.getSource('route').setData({
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'MultiLineString',
+      coordinates: gpx.lines.map((line) => line.map((p) => [p.lon, p.lat])),
+    },
+  });
+
+  const stepKm = markerIntervalKm(stats.distance);
+  for (let km = stepKm; km * 1000 < stats.distance - stepKm * 300; km += stepKm) {
+    addMarker('marker-km', positionAt(points, km * 1000), `${km}`);
+  }
+  for (const w of gpx.waypoints) {
+    const marker = addMarker('marker-waypoint', w);
+    if (w.name) {
+      marker.getElement().title = w.name;
+      marker.setPopup(new maplibregl.Popup({ offset: 12, closeButton: false }).setText(w.name));
+    }
+  }
+  addMarker('marker-end', points[points.length - 1]).getElement().title = 'Finish';
+  addMarker('marker-start', points[0]).getElement().title = 'Start';
+
+  if (!state.cursorMarker) {
+    const el = document.createElement('div');
+    el.className = 'marker-cursor';
+    state.cursorMarker = new maplibregl.Marker({ element: el });
+  }
+
+  if (!state.basemapChosen) {
+    setBasemap(savedBasemap() ?? (inJapan(stats.bounds) ? 'gsi-pale' : 'osm'));
+  }
+
+  const { minLat, minLon, maxLat, maxLon } = stats.bounds;
+  const summary = $('summary').getBoundingClientRect();
+  const panel = $('profile-panel');
+  map.fitBounds(
+    [
+      [minLon, minLat],
+      [maxLon, maxLat],
+    ],
+    {
+      padding: {
+        top: Math.min(summary.bottom + 28, window.innerHeight / 3),
+        bottom: panel.hidden ? 60 : Math.min(panel.offsetHeight + 64, window.innerHeight / 3),
+        left: 48,
+        right: 48,
+      },
+      maxZoom: 16,
+      animate: false,
+    },
+  );
+}
+
+// -------------------------------------------------------------- the cursor
+
+function setCursor(index) {
+  const { points, profile } = state;
+  if (!points) return;
+  profile?.setCursor(index);
+  const readout = $('profile-readout');
+  if (index === null) {
+    state.cursorMarker?.remove();
+    readout.textContent = state.stats?.hasElevation
+      ? 'Move over the profile or the route to read distance, height and gradient.'
+      : '';
+    return;
+  }
+  const p = points[index];
+  if (state.map) state.cursorMarker?.setLngLat([p.lon, p.lat]).addTo(state.map);
+
+  readout.replaceChildren();
+  const add = (label, value) => {
+    const b = document.createElement('b');
+    b.textContent = value;
+    readout.append(label, b);
+  };
+  add('Distance ', `${formatKm(p.d)} km`);
+  if (p.ele !== null) {
+    add('Height ', `${number(Math.round(p.ele))} m`);
+    const gradient = gradientAt(points, index);
+    if (gradient !== null) add('Gradient ', `${gradient > 0 ? '+' : ''}${gradient.toFixed(1)}%`);
+  }
+}
+
+function hoverFromMap(event) {
+  const { points, map } = state;
+  if (!points) return;
+  const { lng, lat } = event.lngLat;
+  const scale = Math.cos((lat * Math.PI) / 180);
+  let best = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const dx = (points[i].lon - lng) * scale;
+    const dy = points[i].lat - lat;
+    const dist = dx * dx + dy * dy;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+  if (best < 0) return;
+  const pixel = map.project([points[best].lon, points[best].lat]);
+  const near = Math.hypot(pixel.x - event.point.x, pixel.y - event.point.y) <= 24;
+  setCursor(near ? best : null);
+}
+
+// ------------------------------------------------------------- the summary
+
+function renderStats(stats) {
+  const items = [['Distance', formatKm(stats.distance), 'km']];
+  if (stats.hasElevation) {
+    items.push(
+      ['Climbing', number(Math.round(stats.gain)), 'm'],
+      ['Descent', number(Math.round(stats.loss)), 'm'],
+      ['High point', number(Math.round(stats.maxEle)), 'm'],
+    );
+  }
+  if (stats.duration) items.push(['Recorded time', formatDuration(stats.duration), '']);
+
+  const dl = $('stats');
+  dl.replaceChildren();
+  for (const [label, value, unit] of items) {
+    const div = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    if (unit) {
+      const small = document.createElement('small');
+      small.textContent = unit;
+      dd.append(small);
+    }
+    div.append(dt, dd);
+    dl.append(div);
+  }
+}
+
+function toast(message) {
+  const el = $('toast');
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => {
+    el.hidden = true;
+  }, 7000);
+}
+
+// ------------------------------------------------------- showing a route
+
+/**
+ * @param {string} text GPX file contents
+ * @param {{fileName?: string|null, downloadId?: number|null}} meta
+ * @returns {{title: string, distance: number}}
+ */
+function showRoute(text, { fileName = null, downloadId = null } = {}) {
+  const gpx = parseGpx(text);
+  const { points, stats } = analyse(gpx.lines);
+
+  state.points = points;
+  state.stats = stats;
+  state.downloadId = downloadId;
+
+  const title = gpx.name || fileName?.replace(/\.gpx$/i, '') || 'Untitled route';
+  document.title = `${title} · GPX viewer`;
+  $('route-name').textContent = title;
+
+  const notes = [];
+  if (fileName) notes.push(fileName);
+  if (!stats.hasElevation) notes.push('no elevation data in this file');
+  if (stats.lineCount > 1) notes.push(`${stats.lineCount} separate sections`);
+  $('route-source').textContent = notes.join(' · ');
+
+  renderStats(stats);
+  $('summary').hidden = false;
+  $('empty').hidden = true;
+  $('show-file').hidden = !(hasStorage && downloadId !== null && ext.downloads);
+
+  $('profile-panel').hidden = !stats.hasElevation;
+  state.profile.setData(stats.hasElevation ? points : null);
+  setCursor(null);
+
+  document.body.dataset.route = 'ready';
+  document.body.dataset.distance = String(Math.round(stats.distance));
+
+  if (state.map) {
+    drawRoute(gpx, points, stats).catch((error) => console.error('Could not draw the route', error));
+  }
+  return { title, distance: stats.distance };
+}
+
+async function openText(text, fileName) {
+  try {
+    const shown = showRoute(text, { fileName });
+    if (hasStorage) {
+      const id = await saveRoute({ text, fileName, source: 'file' });
+      await describeRoute(id, shown);
+      history.replaceState(null, '', `?id=${encodeURIComponent(id)}`);
+    }
+  } catch (error) {
+    if (!(error instanceof GpxError)) console.error(error);
+    toast(error instanceof GpxError ? error.message : 'Something went wrong opening this file.');
+  }
+}
+
+async function openFile(file) {
+  if (!file) return;
+  if (file.size > MAX_GPX_BYTES) {
+    toast('This file is too large to open here.');
+    return;
+  }
+  await openText(await file.text(), file.name);
+}
+
+// ------------------------------------------------------- the empty state
+
+async function showEmpty(message, { downloadId = null } = {}) {
+  $('summary').hidden = true;
+  $('profile-panel').hidden = true;
+  $('empty').hidden = false;
+  if (message) $('empty-message').textContent = message;
+
+  const showButton = $('empty-show');
+  showButton.hidden = !(hasStorage && downloadId !== null && ext.downloads);
+  showButton.onclick = () => ext.downloads.show(downloadId);
+
+  if (!hasStorage) return;
+
+  $('auto-open-row').hidden = false;
+  $('auto-open').checked = await getAutoOpen();
+
+  const recent = await listRecent();
+  $('recent').hidden = recent.length === 0;
+  const list = $('recent-list');
+  list.replaceChildren();
+  for (const r of recent) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = `?id=${encodeURIComponent(r.id)}`;
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = r.title || r.fileName || 'Untitled route';
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    const when = new Date(r.savedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    meta.textContent = [r.distance ? `${formatKm(r.distance)} km` : null, when].filter(Boolean).join(' · ');
+    if (r.fileName) a.title = r.fileName;
+    a.append(name, meta);
+    li.append(a);
+    list.append(li);
+  }
+}
+
+// ------------------------------------------------------------------ set-up
+
+function wireUi() {
+  const select = $('basemap');
+  for (const b of BASEMAPS) select.add(new Option(b.label, b.id));
+  select.addEventListener('change', () => {
+    state.basemapChosen = true;
+    try {
+      localStorage.setItem('basemap', select.value);
+    } catch {
+      // Private windows may refuse storage; the choice still applies now.
+    }
+    setBasemap(select.value);
+  });
+
+  const input = $('file-input');
+  const choose = () => input.click();
+  $('open-file').addEventListener('click', choose);
+  $('empty-open').addEventListener('click', choose);
+  input.addEventListener('change', () => {
+    openFile(input.files[0]);
+    input.value = '';
+  });
+
+  $('show-file').addEventListener('click', () => {
+    if (state.downloadId !== null) ext.downloads.show(state.downloadId);
+  });
+  $('auto-open').addEventListener('change', (e) => setAutoOpen(e.target.checked));
+
+  // Drag and drop anywhere in the window.
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files');
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    depth++;
+    $('drop-hint').hidden = false;
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) $('drop-hint').hidden = true;
+  });
+  window.addEventListener('dragover', (e) => {
+    if (hasFiles(e)) e.preventDefault();
+  });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    $('drop-hint').hidden = true;
+    openFile(e.dataTransfer.files[0]);
+  });
+}
+
+async function start() {
+  wireUi();
+  state.profile = new ElevationProfile($('profile'), { onHover: setCursor });
+
+  try {
+    const basemapId = BASEMAPS.find((b) => b.id === savedBasemap())?.id ?? 'gsi-pale';
+    $('basemap').value = basemapId;
+    initMap(basemapId);
+  } catch (error) {
+    console.error('The map could not start', error);
+    toast('The map could not start in this browser. Totals and the profile still work.');
+  }
+
+  const params = new URLSearchParams(location.search);
+  const id = params.get('id');
+  const missing = params.get('missing');
+  const downloadParam = params.get('download');
+  const downloadId = downloadParam !== null && /^\d+$/.test(downloadParam) ? Number(downloadParam) : null;
+
+  if (id && hasStorage) {
+    const route = await loadRoute(id);
+    if (!route) {
+      await showEmpty('That route is no longer saved here. Drop the file in this window to open it again.');
+      return;
+    }
+    try {
+      const shown = showRoute(route.text, { fileName: route.fileName, downloadId: route.downloadId });
+      await describeRoute(id, shown);
+    } catch (error) {
+      if (!(error instanceof GpxError)) console.error(error);
+      await showEmpty(error instanceof GpxError ? error.message : 'Something went wrong opening this route.', {
+        downloadId: route.downloadId,
+      });
+    }
+    return;
+  }
+
+  if (missing) {
+    await showEmpty(
+      `“${missing}” was downloaded, but its contents could not be read automatically. Drop the file in this window to view it.`,
+      { downloadId },
+    );
+    return;
+  }
+
+  await showEmpty();
+}
+
+start();

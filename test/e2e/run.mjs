@@ -1,0 +1,247 @@
+// End-to-end test: loads the extension into a real Firefox, downloads GPX
+// files in the ways websites offer them, and checks the viewer opens.
+//
+//   npm run test:e2e
+//
+// Set FIREFOX_BIN and GECKODRIVER to use specific binaries. Otherwise
+// Selenium finds or downloads them. Set HEADED=1 to watch it run.
+
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { Builder, By, until } from 'selenium-webdriver';
+import firefox from 'selenium-webdriver/firefox.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..', '..');
+const extensionDir = join(root, 'extension');
+const fixture = join(root, 'test', 'fixtures', 'loop.gpx');
+const artifacts = join(here, '.tmp');
+
+const gpx = await readFile(fixture);
+const page = await readFile(join(here, 'site', 'index.html'));
+
+// ------------------------------------------------------------ test website
+
+let onceServed = false;
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const attachment = (name) => ({
+    'content-type': 'application/gpx+xml',
+    'content-disposition': `attachment; filename="${name}"`,
+  });
+  if (url.pathname === '/') {
+    res.writeHead(200, { 'content-type': 'text/html' }).end(page);
+  } else if (url.pathname === '/route.gpx') {
+    res.writeHead(200, url.searchParams.has('raw') ? { 'content-type': 'text/plain' } : attachment('route.gpx'));
+    res.end(gpx);
+  } else if (url.pathname === '/once.gpx') {
+    if (onceServed) {
+      res.writeHead(410, { 'content-type': 'text/plain' }).end('gone');
+    } else {
+      onceServed = true;
+      res.writeHead(200, attachment('once.gpx')).end(gpx);
+    }
+  } else if (url.pathname === '/notes.txt') {
+    res.writeHead(200, {
+      'content-type': 'text/plain',
+      'content-disposition': 'attachment; filename="notes.txt"',
+    });
+    res.end('not a route');
+  } else {
+    res.writeHead(404).end('not found');
+  }
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const site = `http://127.0.0.1:${server.address().port}/`;
+
+// ----------------------------------------------------------------- Firefox
+
+const downloads = await mkdtemp(join(tmpdir(), 'route-planner-downloads-'));
+await mkdir(artifacts, { recursive: true });
+
+const options = new firefox.Options();
+if (!process.env.HEADED) options.addArguments('-headless');
+if (process.env.FIREFOX_BIN) options.setBinary(process.env.FIREFOX_BIN);
+options.windowSize({ width: 1280, height: 800 });
+options.setPreference('browser.download.folderList', 2);
+options.setPreference('browser.download.dir', downloads);
+options.setPreference('browser.download.useDownloadDir', true);
+options.setPreference('browser.download.alwaysOpenPanel', false);
+options.setPreference('browser.download.always_ask_before_handling_new_types', false);
+options.setPreference('browser.helperApps.neverAsk.saveToDisk', 'application/gpx+xml,text/plain');
+
+// Extension pages count as privileged, and Firefox refuses to automate those
+// unless geckodriver is started with this flag.
+const service = new firefox.ServiceBuilder(process.env.GECKODRIVER).addArguments('--allow-system-access');
+const driver = await new Builder()
+  .forBrowser('firefox')
+  .setFirefoxOptions(options)
+  .setFirefoxService(service)
+  .build();
+
+// ----------------------------------------------------------------- helpers
+
+const results = [];
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`ok      ${name}`);
+  } catch (error) {
+    results.push({ name, ok: false });
+    console.log(`FAILED  ${name}\n        ${String(error.message).split('\n')[0]}`);
+    await screenshot(`failed-${results.length}`).catch(() => {});
+  }
+}
+
+async function screenshot(name) {
+  await writeFile(join(artifacts, `${name}.png`), await driver.takeScreenshot(), 'base64');
+}
+
+/** Run `action` on the test site and return the handle of the tab it opens. */
+async function newTabAfter(action, timeout = 15000) {
+  const before = new Set(await driver.getAllWindowHandles());
+  await action();
+  let opened = null;
+  await driver.wait(async () => {
+    opened = (await driver.getAllWindowHandles()).find((h) => !before.has(h)) ?? null;
+    return opened !== null;
+  }, timeout, 'no viewer tab opened');
+  return opened;
+}
+
+async function noNewTabAfter(action, waitMs = 4000) {
+  const before = (await driver.getAllWindowHandles()).length;
+  await action();
+  await driver.sleep(waitMs);
+  assert.equal((await driver.getAllWindowHandles()).length, before, 'a tab opened unexpectedly');
+}
+
+async function expectRoute({ fileName }) {
+  await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 15000, 'route never loaded');
+  const url = await driver.getCurrentUrl();
+  assert.match(url, /^moz-extension:\/\/[^/]+\/viewer\/index\.html\?id=/);
+  assert.equal(await driver.findElement(By.id('route-name')).getText(), 'Chichibu test loop');
+  assert.match(await driver.findElement(By.id('route-source')).getText(), new RegExp(fileName));
+  const stats = (await driver.findElement(By.id('stats')).getText()).replace(/\s+/g, ' ');
+  assert.match(stats, /37\.3 ?km/i);
+  assert.match(stats, /499 ?m/);
+  return url;
+}
+
+async function closeTabAndReturn(siteHandle) {
+  await driver.close();
+  await driver.switchTo().window(siteHandle);
+}
+
+// ------------------------------------------------------------------- tests
+
+let viewerOrigin = null;
+try {
+  await driver.installWebExtension(extensionDir, { permanent: false });
+
+  await driver.get(site);
+  await driver.wait(until.elementLocated(By.css('body[data-ready="yes"]')), 10000);
+  const siteHandle = await driver.getWindowHandle();
+  const click = (id) => () => driver.findElement(By.id(id)).click();
+
+  await step('a direct link to a .gpx file opens the viewer', async () => {
+    await driver.switchTo().window(await newTabAfter(click('direct')));
+    const url = await expectRoute({ fileName: 'route.*\\.gpx' });
+    viewerOrigin = url.match(/^moz-extension:\/\/[^/]+/)[0];
+    await driver.sleep(1500);
+    await screenshot('viewer-direct');
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('a blob: download built in the page opens the viewer', async () => {
+    await driver.switchTo().window(await newTabAfter(click('blob')));
+    await expectRoute({ fileName: 'blob-route.*\\.gpx' });
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('a data: URL download opens the viewer', async () => {
+    await driver.switchTo().window(await newTabAfter(click('data')));
+    await expectRoute({ fileName: 'data-route.*\\.gpx' });
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('a file that cannot be read back asks for it to be dropped in', async () => {
+    await driver.switchTo().window(await newTabAfter(click('once')));
+    await driver.wait(until.urlContains('missing=once'), 10000);
+    const message = await driver.wait(until.elementLocated(By.id('empty-message')), 10000);
+    await driver.wait(until.elementIsVisible(message), 10000);
+    assert.match(await message.getText(), /once.*could not be read automatically/);
+    await screenshot('viewer-missing');
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('a download that is not GPX is ignored', async () => {
+    await noNewTabAfter(click('other'));
+  });
+
+  await step('the viewer draws the map, markers and profile inside the extension', async () => {
+    await driver.switchTo().window(await newTabAfter(click('direct')));
+    await expectRoute({ fileName: 'route.*\\.gpx' });
+    assert.ok(await driver.findElement(By.id('profile-panel')).isDisplayed());
+    const webgl = await driver.executeScript(
+      "return Boolean(document.createElement('canvas').getContext('webgl2'))",
+    );
+    if (!webgl) {
+      console.log('        (this Firefox has no WebGL, so the map itself was not checked; try HEADED=1)');
+    } else {
+      await driver.wait(
+        async () => (await driver.findElements(By.css('.maplibregl-marker'))).length >= 3,
+        15000,
+        'the map never added its markers',
+      );
+      assert.ok(await driver.executeScript("return document.body.dataset.map === 'ready'"));
+      await driver.sleep(1500);
+      await screenshot('viewer-map');
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('the viewer page lists recent routes and opens a chosen file', async () => {
+    assert.ok(viewerOrigin, 'no viewer was opened earlier');
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    await driver.wait(until.elementLocated(By.css('#recent-list a')), 10000);
+    const recent = await driver.findElements(By.css('#recent-list a'));
+    assert.equal(recent.length, 4);
+    assert.match(await recent[0].getText(), /Chichibu test loop\s+37\.3 km · /);
+
+    await driver.findElement(By.id('file-input')).sendKeys(join(root, 'test', 'fixtures', 'route-no-elevation.gpx'));
+    await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+    assert.equal(await driver.findElement(By.id('route-name')).getText(), 'Flat route without elevation');
+    assert.match(await driver.findElement(By.id('route-source')).getText(), /no elevation data/);
+    assert.equal(await driver.findElement(By.id('profile-panel')).isDisplayed(), false);
+    assert.match(await driver.getCurrentUrl(), /\?id=/);
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('turning automatic opening off stops new tabs', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    const box = await driver.wait(until.elementLocated(By.id('auto-open')), 10000);
+    await driver.wait(until.elementIsVisible(box), 10000);
+    assert.equal(await box.isSelected(), true);
+    await box.click();
+    await driver.sleep(500);
+    await closeTabAndReturn(siteHandle);
+    await noNewTabAfter(click('direct'));
+  });
+} finally {
+  await driver.quit();
+  server.close();
+  await rm(downloads, { recursive: true, force: true });
+}
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed} of ${results.length} passed`);
+process.exit(failed === 0 && results.length > 0 ? 0 : 1);

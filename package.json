@@ -1,0 +1,22 @@
+{
+  "name": "route-planner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal cycling route tools: a Firefox extension that opens GPX downloads on a map.",
+  "type": "module",
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "test": "node --test \"test/unit/*.test.mjs\"",
+    "test:e2e": "node test/e2e/run.mjs",
+    "lint": "web-ext lint --source-dir extension",
+    "start": "web-ext run --source-dir extension",
+    "build": "web-ext build --source-dir extension --artifacts-dir dist --overwrite-dest",
+    "sign": "web-ext sign --source-dir extension --artifacts-dir dist --channel unlisted"
+  },
+  "devDependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "maplibre-gl": "6.20.0",
+    "selenium-webdriver": "4.54.0",
+    "web-ext": "10.8.0"
+  }
+}
