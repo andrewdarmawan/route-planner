@@ -177,11 +177,20 @@ export function initSeasons(mapReady, options) {
     return readSeasonData(spotsFile, datesFile);
   }
   const load = () => {
-    loading ??= download().catch((error) => {
-      // Forget the failure, so switching off and on tries again.
-      loading = null;
-      throw error;
-    });
+    loading ??= download().then(
+      (loaded) => {
+        // A layer whose try failed earlier can use this download too, without being switched off and on.
+        setTimeout(() => {
+          for (const layer of layers) layer.retry();
+        });
+        return loaded;
+      },
+      (error) => {
+        // Forget the failure, so switching off and on tries again.
+        loading = null;
+        throw error;
+      },
+    );
     return loading;
   };
 
@@ -189,14 +198,16 @@ export function initSeasons(mapReady, options) {
   if (setting.get('seasons') === 'on') for (const layer of SEASON_LAYERS) setting.set(layer.id, 'on');
   setting.set('seasons', null);
 
-  const layers = SEASON_LAYERS.map((layer) => initSeasonLayer(layer, mapReady, load, options));
+  const layers = [];
+  for (const layer of SEASON_LAYERS) layers.push(initSeasonLayer(layer, mapReady, load, options));
   return {
     at(map, point) {
-      for (const layer of layers) {
-        const spot = layer.at(map, point);
-        if (spot) return spot;
-      }
-      return null;
+      const found = layers.map((layer) => ({ layer, spot: layer.at(map, point) })).filter((one) => one.spot);
+      if (found.length < 2) return found[0]?.spot ?? null;
+      // A spot of each under the click: the one drawn on top, which is the layer switched on last.
+      const order = map.getStyle().layers.map((one) => one.id);
+      found.sort((a, b) => order.indexOf(b.layer.mapLayer) - order.indexOf(a.layer.mapLayer));
+      return found[0].spot;
     },
   };
 }
@@ -230,6 +241,8 @@ function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) 
   /** How recent the OpenStreetMap data is. */
   let loadedOsm = null;
   let wired = false;
+  /** Switched on, but the data could not be downloaded. */
+  let failed = false;
 
   // One row for each kind of tree, with how many spots are at their best.
   const counts = {};
@@ -276,6 +289,7 @@ function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) 
 
   async function apply() {
     const on = toggle.checked;
+    failed = false;
     showLegendSection(`legend-${layer.id}`, on);
     setting.set(layer.id, on ? 'on' : null);
     const map = await mapReady;
@@ -292,6 +306,7 @@ function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) 
         console.error(`Could not load the ${layer.title.toLowerCase()} data`, error);
         dataNote.textContent = 'Not available.';
         if (toggle.checked) {
+          failed = true;
           flag('', 'failed');
           toast(`The ${layer.title.toLowerCase()} data could not be loaded. Check the connection, then switch ${layer.label} off and on.`);
         }
@@ -336,6 +351,12 @@ function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) 
   if (toggle.checked) apply();
 
   return {
+    /** The name of this layer on the map. */
+    mapLayer: LAYER,
+    /** Try again after a failed download, now that the other layer's has worked. */
+    retry() {
+      if (failed && toggle.checked) apply();
+    },
     at(map, point) {
       if (!toggle.checked || !spots || !map.getLayer(LAYER)) return null;
       const reach = 4;

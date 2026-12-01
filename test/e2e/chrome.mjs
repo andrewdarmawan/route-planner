@@ -360,6 +360,24 @@ try {
       await openFixture(page);
       await sleep(500);
       assert.deepEqual(requests.seasons, { spots: 0, dates: 0 }, 'the seasons data was downloaded before a layer was switched on');
+
+      // The toolbar is wide with two more switches. The route's card keeps
+      // clear of it, however long the route's name and with every button showing.
+      const cardGap = () =>
+        page.evaluate(() => document.getElementById('toolbar').getBoundingClientRect().left - document.getElementById('summary').getBoundingClientRect().right);
+      const shortName = await page.evaluate(() => {
+        const name = document.getElementById('route-name');
+        const was = name.textContent;
+        name.textContent = '箱根の椿ラインと芦ノ湖スカイラインをまわる長い名前のルート'.repeat(3);
+        for (const id of ['show-file', 'open-in-strava']) document.getElementById(id).hidden = false;
+        return was;
+      });
+      await until(async () => (await cardGap()) >= 8, 'the toolbar covers the route card');
+      await page.evaluate((was) => {
+        document.getElementById('route-name').textContent = was;
+        for (const id of ['show-file', 'open-in-strava']) document.getElementById(id).hidden = true;
+      }, shortName);
+
       await page.click('#blossom-toggle');
       await page.waitForSelector('body[data-blossom="on"]', { timeout: 10000 });
       // Three cherry spots; the ginkgos and the maples belong to the other layer.
@@ -733,7 +751,10 @@ try {
       await strava.keyboard.up('Alt');
       await strava.mouse.up();
       assert.equal(await strava.evaluate(() => window.mapClicks), 0, 'half of an Option-click reached the page');
+      // The links come a moment after the click: wait for them, so Escape closes them and not nothing.
+      await panel.locator('.spot').waitFor({ state: 'visible', timeout: 5000 });
       await strava.keyboard.press('Escape');
+      await panel.locator('.spot').waitFor({ state: 'hidden', timeout: 5000 });
       // A plain click is still Strava's.
       await strava.mouse.click(spot.x + 40, spot.y + 40);
       assert.ok((await strava.evaluate(() => window.mapClicks)) > 0, 'a plain click did not reach the page');
