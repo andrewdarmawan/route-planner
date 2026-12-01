@@ -8,53 +8,76 @@
 //   - http(s)     -> fetched again with the browser's cookies
 // If none of those works, the viewer opens and asks for the file to be
 // dropped in.
+//
+// It is also the only place that changes the list of saved routes; viewer
+// pages send their saves here (see lib/store.js).
 
-import { ext, getAutoOpen, MAX_GPX_BYTES, saveRoute } from './lib/store.js';
-import { looksLikeGpx } from './viewer/gpx.js';
+import { findCapture, MAX_CAPTURE_CHARS, rememberCapture } from './lib/captures.js';
+import { describeRoute, saveRoute, sweepRoutes } from './lib/routes.js';
+import { baseName, ext, getAutoOpen, MAX_GPX_BYTES } from './lib/store.js';
+import { decodeGpxBytes, looksLikeGpx } from './viewer/gpx.js';
 
-const BLOB_PREFIX = 'blob-capture:';
-const BLOB_TTL_MS = 10 * 60 * 1000;
 const VIEWER = 'viewer/index.html';
-
-const baseName = (path) => String(path ?? '').split(/[\\/]/).pop();
+const OWN_PAGES = ext.runtime.getURL('');
 
 function isGpxDownload(item) {
   return /\.gpx$/i.test(baseName(item.filename)) || /gpx/i.test(item.mime ?? '');
 }
 
-// ------------------------------------------------- blob: URL captures
+// ----------------------------------------------------------------- messages
 
-async function rememberBlob(url, text) {
-  const now = Date.now();
-  const all = await ext.storage.session.get(null);
-  const stale = Object.entries(all)
-    .filter(([key, value]) => key.startsWith(BLOB_PREFIX) && now - value.at > BLOB_TTL_MS)
-    .map(([key]) => key);
-  if (stale.length) await ext.storage.session.remove(stale);
-  await ext.storage.session.set({ [BLOB_PREFIX + url]: { text, at: now } });
+const fromOwnPage = (sender) => sender.id === ext.runtime.id && String(sender.url ?? '').startsWith(OWN_PAGES);
+
+const originOf = (url) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A blob: URL names the origin that created it (blob:https://example.org/…).
+ * Only accept a capture from a frame or tab of that origin, so one site
+ * cannot file contents under another site's URL. Sandboxed frames create
+ * blob:null/… URLs, which carry no origin to compare.
+ */
+function blobBelongsToSender(url, sender) {
+  const blobOrigin = originOf(url.slice('blob:'.length));
+  if (url.startsWith('blob:null/')) return true;
+  if (!blobOrigin || blobOrigin === 'null') return false;
+  return [sender.origin, originOf(sender.url), originOf(sender.tab?.url)].includes(blobOrigin);
 }
 
-async function takeBlob(url) {
-  const key = BLOB_PREFIX + url;
-  // The page reads the blob asynchronously, so a small file can finish
-  // downloading a moment before its contents arrive here.
-  for (let attempt = 0; attempt < 15; attempt++) {
-    const { [key]: hit } = await ext.storage.session.get(key);
-    if (hit) {
-      await ext.storage.session.remove(key);
-      return hit.text;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  return null;
+async function captureFromPage(message, sender) {
+  if (!sender.tab || sender.tab.incognito || fromOwnPage(sender)) return;
+  const { url, text } = message;
+  if (typeof url !== 'string' || !url.startsWith('blob:')) return;
+  if (typeof text !== 'string' || text.length > MAX_CAPTURE_CHARS || !looksLikeGpx(text)) return;
+  if (!blobBelongsToSender(url, sender)) return;
+  if (!(await getAutoOpen())) return;
+  await rememberCapture(url, text);
 }
 
 ext.runtime.onMessage.addListener((message, sender) => {
-  if (message?.type !== 'gpx-blob' || !sender.tab) return;
-  const { url, text } = message;
-  if (typeof url !== 'string' || !url.startsWith('blob:')) return;
-  if (typeof text !== 'string' || text.length > MAX_GPX_BYTES || !looksLikeGpx(text)) return;
-  rememberBlob(url, text).catch((error) => console.error('Could not keep GPX blob', error));
+  switch (message?.type) {
+    case 'gpx-blob':
+      captureFromPage(message, sender).catch((error) => console.error('Could not keep GPX blob', error));
+      return undefined;
+    case 'save-route': {
+      if (!fromOwnPage(sender)) return undefined;
+      const { text, fileName } = message.route ?? {};
+      if (typeof text !== 'string' || text.length > MAX_GPX_BYTES || !looksLikeGpx(text)) {
+        return Promise.reject(new Error('Not a GPX file'));
+      }
+      return saveRoute({ text, fileName: typeof fileName === 'string' ? fileName : null, source: 'file' });
+    }
+    case 'describe-route':
+      if (!fromOwnPage(sender) || typeof message.id !== 'string') return undefined;
+      return describeRoute(message.id, { title: message.title, distance: message.distance });
+    default:
+      return undefined;
+  }
 });
 
 // ------------------------------------------------------ reading a download
@@ -63,10 +86,11 @@ async function fetchText(url) {
   try {
     const response = await fetch(url, { credentials: 'include' });
     if (!response.ok) return null;
-    const length = Number(response.headers.get('content-length'));
-    if (length > MAX_GPX_BYTES) return null;
-    const text = await response.text();
-    return text.length <= MAX_GPX_BYTES && looksLikeGpx(text) ? text : null;
+    if (Number(response.headers.get('content-length')) > MAX_GPX_BYTES) return null;
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength > MAX_GPX_BYTES) return null;
+    const text = decodeGpxBytes(bytes);
+    return looksLikeGpx(text) ? text : null;
   } catch {
     return null;
   }
@@ -74,7 +98,7 @@ async function fetchText(url) {
 
 async function readDownload(item) {
   const url = item.url ?? '';
-  if (url.startsWith('blob:')) return takeBlob(url);
+  if (url.startsWith('blob:')) return findCapture(url);
   if (/^(data|https?):/i.test(url)) return fetchText(url);
   return null;
 }
@@ -89,7 +113,13 @@ async function handleFinishedDownload(id) {
 
   let page;
   if (text) {
-    const routeId = await saveRoute({ text, fileName, source: 'download', downloadId: id });
+    const routeId = await saveRoute({
+      text,
+      fileName,
+      source: 'download',
+      downloadId: id,
+      downloadPath: item.filename,
+    });
     page = `${VIEWER}?id=${encodeURIComponent(routeId)}`;
   } else {
     page = `${VIEWER}?missing=${encodeURIComponent(fileName)}&download=${id}`;
@@ -114,7 +144,6 @@ ext.downloads.onChanged.addListener((delta) => {
 // https://operations.osmfoundation.org/policies/tiles/
 const OSM_TILES = ['https://tile.openstreetmap.org/*'];
 const APP_USER_AGENT = `RoutePlannerTools/${ext.runtime.getManifest().version} (+https://github.com/andrewdarmawan/route-planner)`;
-const OWN_PAGES = ext.runtime.getURL('');
 
 ext.webRequest.onBeforeSendHeaders.addListener(
   (details) => {
@@ -131,3 +160,6 @@ ext.webRequest.onBeforeSendHeaders.addListener(
 ext.action.onClicked.addListener(() => {
   ext.tabs.create({ url: ext.runtime.getURL(VIEWER) });
 });
+
+// Clear out saved routes that no list entry points at any more.
+sweepRoutes().catch((error) => console.error('Could not tidy saved routes', error));

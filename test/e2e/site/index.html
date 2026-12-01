@@ -8,6 +8,9 @@
     <h1>GPX download test page</h1>
     <p><a id="direct" href="/route.gpx">Direct link (server sends it as an attachment)</a></p>
     <p><button id="blob" type="button">Blob download (built in the page, like an AI chat)</button></p>
+    <p><button id="blob-again" type="button">Download that same blob: URL again</button></p>
+    <p><a id="sjis" href="/sjis.gpx">Direct link to a Shift_JIS file</a></p>
+    <p><button id="blob-sjis" type="button">Blob download of a Shift_JIS file</button></p>
     <p><a id="data" download="data-route.gpx">data: URL download</a></p>
     <p><a id="once" href="/once.gpx">One-time link (cannot be fetched a second time)</a></p>
     <p><a id="other" href="/notes.txt">A download that is not a GPX file</a></p>
@@ -20,15 +23,30 @@
         document.body.dataset.ready = 'yes';
       });
 
-      document.getElementById('blob').addEventListener('click', async () => {
-        const blob = new Blob([await ready], { type: 'application/gpx+xml' });
-        const url = URL.createObjectURL(blob);
-        // A detached link, the way most web apps trigger a download.
+      // A detached link, the way most web apps trigger a download.
+      function download(url, name) {
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'blob-route.gpx';
+        a.download = name;
         a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+
+      let lastBlobUrl = null;
+      document.getElementById('blob').addEventListener('click', async () => {
+        const blob = new Blob([await ready], { type: 'application/gpx+xml' });
+        lastBlobUrl = URL.createObjectURL(blob);
+        download(lastBlobUrl, 'blob-route.gpx');
+      });
+
+      // Some apps keep one blob: URL behind a "Download" button, so pressing
+      // it twice downloads the same URL twice.
+      document.getElementById('blob-again').addEventListener('click', () => {
+        download(lastBlobUrl, 'blob-route.gpx');
+      });
+
+      document.getElementById('blob-sjis').addEventListener('click', async () => {
+        const bytes = await (await fetch('/sjis.gpx?raw=1')).arrayBuffer();
+        download(URL.createObjectURL(new Blob([bytes], { type: 'application/gpx+xml' })), 'blob-sjis.gpx');
       });
     </script>
   </body>

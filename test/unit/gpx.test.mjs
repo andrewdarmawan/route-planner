@@ -6,6 +6,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import {
   GpxError,
   analyse,
+  decodeGpxBytes,
   gradientAt,
   haversine,
   indexAtDistance,
@@ -129,4 +130,50 @@ test('markerIntervalKm keeps the marker count readable', () => {
   assert.equal(markerIntervalKm(8000), 1);
   assert.equal(markerIntervalKm(80000), 10);
   assert.equal(markerIntervalKm(300000), 25);
+});
+
+// ---------------------------------------------------------- decodeGpxBytes
+
+const ascii = (text) => [...text].map((c) => c.charCodeAt(0));
+// 「秩父ループ」 (Chichibu loop) in three encodings.
+const NAME = '秩父ループ';
+const NAME_SHIFT_JIS = [0x92, 0x81, 0x95, 0x83, 0x83, 0x8b, 0x81, 0x5b, 0x83, 0x76];
+const NAME_EUC_JP = [0xc3, 0xe1, 0xc9, 0xe3, 0xa5, 0xeb, 0xa1, 0xbc, 0xa5, 0xd7];
+const gpxBytes = (encoding, nameBytes) =>
+  new Uint8Array([
+    ...ascii(`<?xml version="1.0" encoding="${encoding}"?>\n<gpx version="1.1"><trk><name>`),
+    ...nameBytes,
+    ...ascii('</name><trkseg><trkpt lat="36" lon="139"/><trkpt lat="36.01" lon="139"/></trkseg></trk></gpx>'),
+  ]);
+
+test('decodeGpxBytes reads Shift_JIS and EUC-JP files by their XML declaration', () => {
+  assert.equal(parse(decodeGpxBytes(gpxBytes('Shift_JIS', NAME_SHIFT_JIS))).name, NAME);
+  assert.equal(parse(decodeGpxBytes(gpxBytes('shift_jis', NAME_SHIFT_JIS).buffer)).name, NAME);
+  assert.equal(parse(decodeGpxBytes(gpxBytes('EUC-JP', NAME_EUC_JP))).name, NAME);
+});
+
+test('decodeGpxBytes reads UTF-8 with or without a declaration or byte order mark', () => {
+  const utf8 = new TextEncoder().encode(`<gpx version="1.1"><metadata><name>${NAME}</name></metadata></gpx>`);
+  assert.match(decodeGpxBytes(utf8), new RegExp(NAME));
+  assert.match(decodeGpxBytes(gpxBytes('UTF-8', new TextEncoder().encode(NAME))), new RegExp(NAME));
+
+  const withMark = decodeGpxBytes(new Uint8Array([0xef, 0xbb, 0xbf, ...utf8]));
+  assert.ok(withMark.startsWith('<gpx'), 'the byte order mark is removed');
+  assert.match(withMark, new RegExp(NAME));
+});
+
+test('decodeGpxBytes trusts a byte order mark over the declaration', () => {
+  const text = `<?xml version="1.0" encoding="Shift_JIS"?><gpx><name>${NAME}</name></gpx>`;
+  const utf16 = new Uint8Array(2 + text.length * 2);
+  utf16.set([0xff, 0xfe]);
+  for (let i = 0; i < text.length; i++) {
+    utf16[2 + i * 2] = text.charCodeAt(i) & 0xff;
+    utf16[3 + i * 2] = text.charCodeAt(i) >> 8;
+  }
+  assert.equal(decodeGpxBytes(utf16), text);
+});
+
+test('decodeGpxBytes falls back to UTF-8 for an encoding it does not know', () => {
+  const bytes = gpxBytes('x-made-up', new TextEncoder().encode(NAME));
+  assert.match(decodeGpxBytes(bytes), new RegExp(NAME));
 });

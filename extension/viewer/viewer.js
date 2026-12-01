@@ -6,59 +6,86 @@
 import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 
 import {
-  describeRoute,
   ext,
+  findDownload,
   getAutoOpen,
   hasStorage,
   listRecent,
   loadRoute,
   MAX_GPX_BYTES,
-  saveRoute,
+  requestDescribeRoute,
+  requestSaveRoute,
   setAutoOpen,
 } from '../lib/store.js';
-import { GpxError, analyse, gradientAt, markerIntervalKm, parseGpx } from './gpx.js';
+import { GpxError, analyse, decodeGpxBytes, gradientAt, markerIntervalKm, parseGpx } from './gpx.js';
 import { ElevationProfile } from './profile.js';
 
 const $ = (id) => document.getElementById(id);
 
 const GSI_ATTRIBUTION =
   '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>';
+// GSI's aerial photo tiles of zoom 9 to 13 are made from satellite images,
+// and GSI asks for their sources to be named as well.
+const GSI_PHOTO_WIDE_ATTRIBUTION = `${GSI_ATTRIBUTION}（データソース：Landsat8画像（GSI,TSIC,GEO Grid/AIST）, Landsat8画像（courtesy of the U.S. Geological Survey）, 海底地形（GEBCO））`;
+const OSM_ATTRIBUTION =
+  '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
 
-const BASEMAPS = [
-  {
-    id: 'gsi-pale',
-    label: 'GSI pale',
-    tiles: ['https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'],
-    minzoom: 2,
+const GSI_TILES = 'https://cyberjapandata.gsi.go.jp/xyz';
+
+// Tile sources. `minzoom` and `maxzoom` here are tile zoom levels.
+//
+// GSI's tiles of zoom 8 and below are built from other organisations' data
+// and each needs a long credit of its own, so the GSI sources start at zoom 9
+// and OpenStreetMap is drawn when the map is zoomed further out than that.
+const SOURCES = {
+  'gsi-pale': { tiles: [`${GSI_TILES}/pale/{z}/{x}/{y}.png`], minzoom: 9, maxzoom: 18, attribution: GSI_ATTRIBUTION },
+  'gsi-std': { tiles: [`${GSI_TILES}/std/{z}/{x}/{y}.png`], minzoom: 9, maxzoom: 18, attribution: GSI_ATTRIBUTION },
+  'gsi-photo-wide': {
+    tiles: [`${GSI_TILES}/seamlessphoto/{z}/{x}/{y}.jpg`],
+    minzoom: 9,
+    maxzoom: 13,
+    attribution: GSI_PHOTO_WIDE_ATTRIBUTION,
+  },
+  'gsi-photo': {
+    tiles: [`${GSI_TILES}/seamlessphoto/{z}/{x}/{y}.jpg`],
+    minzoom: 14,
     maxzoom: 18,
     attribution: GSI_ATTRIBUTION,
   },
-  {
-    id: 'gsi-std',
-    label: 'GSI standard',
-    tiles: ['https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png'],
-    minzoom: 2,
-    maxzoom: 18,
-    attribution: GSI_ATTRIBUTION,
-  },
-  {
-    id: 'gsi-photo',
-    label: 'GSI aerial photo',
-    tiles: ['https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'],
-    minzoom: 2,
-    maxzoom: 18,
-    attribution: GSI_ATTRIBUTION,
-  },
-  {
-    id: 'osm',
-    label: 'OpenStreetMap',
+  osm: {
     tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
     minzoom: 0,
     maxzoom: 19,
-    attribution:
-      '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+    attribution: OSM_ATTRIBUTION,
   },
+};
+
+// A base map is one or more layers, each drawn over a range of map zoom.
+// The map shows the credit of whichever sources are in use at the current
+// zoom, so this is also what makes the credit follow the zoom.
+//
+// These are map zoom levels, and the map draws 256 px tiles one level
+// deeper than its own zoom: tile zoom 9 starts at map zoom 8.
+const GSI_FROM = 8;
+const GSI_PHOTO_DETAIL_FROM = 13;
+const zoomedOut = { source: 'osm', maxzoom: GSI_FROM };
+
+const BASEMAPS = [
+  { id: 'gsi-pale', label: 'GSI pale', layers: [zoomedOut, { source: 'gsi-pale', minzoom: GSI_FROM }] },
+  { id: 'gsi-std', label: 'GSI standard', layers: [zoomedOut, { source: 'gsi-std', minzoom: GSI_FROM }] },
+  {
+    id: 'gsi-photo',
+    label: 'GSI aerial photo',
+    layers: [
+      zoomedOut,
+      { source: 'gsi-photo-wide', minzoom: GSI_FROM, maxzoom: GSI_PHOTO_DETAIL_FROM },
+      { source: 'gsi-photo', minzoom: GSI_PHOTO_DETAIL_FROM },
+    ],
+  },
+  { id: 'osm', label: 'OpenStreetMap', layers: [{ source: 'osm' }] },
 ];
+
+const baseLayerIds = (basemap) => basemap.layers.map((_, i) => `base-${basemap.id}-${i}`);
 
 // GSI tiles only have detail inside Japan.
 const inJapan = ({ minLat, maxLat, minLon, maxLon }) =>
@@ -72,7 +99,7 @@ const state = {
   points: null,
   stats: null,
   profile: null,
-  downloadId: null,
+  download: null,
   basemapChosen: false,
 };
 
@@ -93,21 +120,22 @@ function formatDuration(seconds) {
 
 function buildStyle(visibleId) {
   const sources = {};
+  for (const [id, source] of Object.entries(SOURCES)) {
+    sources[id] = { type: 'raster', tileSize: 256, ...source };
+  }
   const layers = [{ id: 'background', type: 'background', paint: { 'background-color': '#dde1e5' } }];
-  for (const b of BASEMAPS) {
-    sources[b.id] = {
-      type: 'raster',
-      tiles: b.tiles,
-      tileSize: 256,
-      minzoom: b.minzoom,
-      maxzoom: b.maxzoom,
-      attribution: b.attribution,
-    };
-    layers.push({
-      id: `base-${b.id}`,
-      type: 'raster',
-      source: b.id,
-      layout: { visibility: b.id === visibleId ? 'visible' : 'none' },
+  for (const basemap of BASEMAPS) {
+    const ids = baseLayerIds(basemap);
+    basemap.layers.forEach(({ source, minzoom, maxzoom }, i) => {
+      const layer = {
+        id: ids[i],
+        type: 'raster',
+        source,
+        layout: { visibility: basemap.id === visibleId ? 'visible' : 'none' },
+      };
+      if (minzoom !== undefined) layer.minzoom = minzoom;
+      if (maxzoom !== undefined) layer.maxzoom = maxzoom;
+      layers.push(layer);
     });
   }
   return { version: 8, sources, layers };
@@ -207,8 +235,9 @@ function setBasemap(id) {
   $('basemap').value = chosen.id;
   // The style has to finish loading before its layers can be changed.
   state.mapReady?.then((map) => {
-    for (const b of BASEMAPS) {
-      map.setLayoutProperty(`base-${b.id}`, 'visibility', b.id === chosen.id ? 'visible' : 'none');
+    for (const basemap of BASEMAPS) {
+      const visibility = basemap.id === chosen.id ? 'visible' : 'none';
+      for (const id of baseLayerIds(basemap)) map.setLayoutProperty(id, 'visibility', visibility);
     }
   });
 }
@@ -398,16 +427,16 @@ function toast(message) {
 
 /**
  * @param {string} text GPX file contents
- * @param {{fileName?: string|null, downloadId?: number|null}} meta
+ * @param {{fileName?: string|null, download?: {id: number|null, path?: string|null, name?: string|null}|null}} meta
  * @returns {{title: string, distance: number}}
  */
-function showRoute(text, { fileName = null, downloadId = null } = {}) {
+function showRoute(text, { fileName = null, download = null } = {}) {
   const gpx = parseGpx(text);
   const { points, stats } = analyse(gpx.lines);
 
   state.points = points;
   state.stats = stats;
-  state.downloadId = downloadId;
+  offerDownload($('show-file'), download);
 
   const title = gpx.name || fileName?.replace(/\.gpx$/i, '') || 'Untitled route';
   document.title = `${title} · GPX viewer`;
@@ -422,8 +451,6 @@ function showRoute(text, { fileName = null, downloadId = null } = {}) {
   renderStats(stats);
   $('summary').hidden = false;
   $('empty').hidden = true;
-  $('show-file').hidden = !(hasStorage && downloadId !== null && ext.downloads);
-
   $('profile-panel').hidden = !stats.hasElevation;
   state.profile.setData(stats.hasElevation ? points : null);
   setCursor(null);
@@ -441,8 +468,8 @@ async function openText(text, fileName) {
   try {
     const shown = showRoute(text, { fileName });
     if (hasStorage) {
-      const id = await saveRoute({ text, fileName, source: 'file' });
-      await describeRoute(id, shown);
+      const id = await requestSaveRoute({ text, fileName });
+      await requestDescribeRoute(id, shown);
       history.replaceState(null, '', `?id=${encodeURIComponent(id)}`);
     }
   } catch (error) {
@@ -457,20 +484,45 @@ async function openFile(file) {
     toast('This file is too large to open here.');
     return;
   }
-  await openText(await file.text(), file.name);
+  await openText(decodeGpxBytes(await file.arrayBuffer()), file.name);
+}
+
+// ------------------------------------------------- "show in folder"
+
+/**
+ * Show `button` only when the download the route came from can still be
+ * found. Download ids restart with Firefox, so the id is checked against the
+ * recorded file before it is trusted.
+ */
+async function offerDownload(button, download) {
+  button.hidden = true;
+  state.download = download;
+  if (!hasStorage || !download) return;
+  const item = await findDownload(download.id, download);
+  if (state.download === download) button.hidden = !item;
+}
+
+async function showDownload() {
+  const download = state.download;
+  const item = download && (await findDownload(download.id, download));
+  if (item) {
+    await ext.downloads.show(item.id);
+  } else {
+    $('show-file').hidden = true;
+    $('empty-show').hidden = true;
+    toast('That download is no longer in Firefox\'s list.');
+  }
 }
 
 // ------------------------------------------------------- the empty state
 
-async function showEmpty(message, { downloadId = null } = {}) {
+async function showEmpty(message, { download = null } = {}) {
   $('summary').hidden = true;
   $('profile-panel').hidden = true;
   $('empty').hidden = false;
   if (message) $('empty-message').textContent = message;
 
-  const showButton = $('empty-show');
-  showButton.hidden = !(hasStorage && downloadId !== null && ext.downloads);
-  showButton.onclick = () => ext.downloads.show(downloadId);
+  offerDownload($('empty-show'), download);
 
   if (!hasStorage) return;
 
@@ -523,9 +575,8 @@ function wireUi() {
     input.value = '';
   });
 
-  $('show-file').addEventListener('click', () => {
-    if (state.downloadId !== null) ext.downloads.show(state.downloadId);
-  });
+  $('show-file').addEventListener('click', showDownload);
+  $('empty-show').addEventListener('click', showDownload);
   $('auto-open').addEventListener('change', (e) => setAutoOpen(e.target.checked));
 
   // Drag and drop anywhere in the window.
@@ -578,13 +629,14 @@ async function start() {
       await showEmpty('That route is no longer saved here. Drop the file in this window to open it again.');
       return;
     }
+    const download = { id: route.downloadId ?? null, path: route.downloadPath ?? null };
     try {
-      const shown = showRoute(route.text, { fileName: route.fileName, downloadId: route.downloadId });
-      await describeRoute(id, shown);
+      const shown = showRoute(route.text, { fileName: route.fileName, download });
+      await requestDescribeRoute(id, shown);
     } catch (error) {
       if (!(error instanceof GpxError)) console.error(error);
       await showEmpty(error instanceof GpxError ? error.message : 'Something went wrong opening this route.', {
-        downloadId: route.downloadId,
+        download,
       });
     }
     return;
@@ -593,7 +645,7 @@ async function start() {
   if (missing) {
     await showEmpty(
       `“${missing}” was downloaded, but its contents could not be read automatically. Drop the file in this window to view it.`,
-      { downloadId },
+      { download: { id: downloadId, name: missing } },
     );
     return;
   }

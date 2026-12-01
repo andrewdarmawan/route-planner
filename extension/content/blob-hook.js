@@ -7,27 +7,49 @@
 //
 // This wraps URL.createObjectURL, peeks at the start of text-like blobs, and
 // passes on only those that are GPX files. Everything else is left untouched.
+// It adds nothing a page can look for to tell that the extension is there.
 (() => {
   const EVENT = 'route-planner-gpx-blob';
-  const MAX_BYTES = 30 * 1024 * 1024;
+  // Keep in step with MAX_CAPTURE_CHARS in lib/captures.js.
+  const MAX_BYTES = 8 * 1024 * 1024;
   const SKIP_TYPE = /^(image|video|audio|font)\/|^application\/(pdf|zip|wasm|json)/i;
 
   const original = URL.createObjectURL;
-  if (typeof original !== 'function' || original.__routePlannerHook) return;
+  if (typeof original !== 'function') return;
+
+  // Same rules as decodeGpxBytes in viewer/gpx.js: honour a byte order mark
+  // or the encoding the XML declaration names, otherwise UTF-8.
+  function decode(buffer) {
+    const data = new Uint8Array(buffer);
+    let label = 'utf-8';
+    if (data[0] === 0xff && data[1] === 0xfe) label = 'utf-16le';
+    else if (data[0] === 0xfe && data[1] === 0xff) label = 'utf-16be';
+    else if (!(data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf)) {
+      let head = '';
+      for (let i = 0; i < Math.min(data.length, 200); i++) head += String.fromCharCode(data[i]);
+      label = /^\s*<\?xml[^>]*\bencoding\s*=\s*["']([\w.:-]+)["']/i.exec(head)?.[1] ?? 'utf-8';
+    }
+    try {
+      return new TextDecoder(label).decode(data);
+    } catch {
+      return new TextDecoder('utf-8').decode(data);
+    }
+  }
 
   function inspect(blob, url) {
     blob
       .slice(0, 4096)
-      .text()
-      .then((head) => (/<gpx[\s>]/i.test(head) ? blob.text() : null))
-      .then((text) => {
-        if (text === null) return;
-        document.dispatchEvent(new CustomEvent(EVENT, { detail: JSON.stringify({ url, text }) }));
+      .arrayBuffer()
+      .then((head) => (/<gpx[\s>]/i.test(decode(head)) ? blob.arrayBuffer() : null))
+      .then((buffer) => {
+        if (buffer === null) return;
+        const detail = JSON.stringify({ url, text: decode(buffer) });
+        document.dispatchEvent(new CustomEvent(EVENT, { detail }));
       })
       .catch(() => {});
   }
 
-  function createObjectURL(object) {
+  URL.createObjectURL = function createObjectURL(object) {
     const url = original.apply(this, arguments);
     try {
       if (
@@ -42,8 +64,5 @@
       // Never let the viewer break a page's own download.
     }
     return url;
-  }
-  createObjectURL.__routePlannerHook = true;
-
-  URL.createObjectURL = createObjectURL;
+  };
 })();

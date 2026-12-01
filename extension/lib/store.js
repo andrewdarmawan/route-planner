@@ -1,58 +1,34 @@
-// Storage shared by the background script and the viewer page.
+// Storage helpers shared by the background script and the viewer page.
 //
 // Routes live in the extension's local storage so a viewer tab survives a
 // reload, and so recent files can be reopened. Nothing leaves the computer.
+//
+// Reading is safe from anywhere. Changing the list of saved routes is not:
+// two pages that each read the list, change it and write it back can undo
+// each other's change. So only the background script writes it (see
+// lib/routes.js), and pages ask it to through requestSaveRoute and
+// requestDescribeRoute.
 
 export const ext = globalThis.browser ?? globalThis.chrome ?? null;
 export const hasStorage = Boolean(ext?.storage?.local);
 
-const RECENT_KEY = 'recent';
+export const RECENT_KEY = 'recent';
+export const ROUTE_PREFIX = 'route:';
 const AUTO_OPEN_KEY = 'autoOpen';
-const MAX_RECENT = 10;
 
-/** Files larger than this are not captured or stored. */
+/** Files larger than this are not opened or stored. */
 export const MAX_GPX_BYTES = 30 * 1024 * 1024;
 
-const routeKey = (id) => `route:${id}`;
+export const routeKey = (id) => `${ROUTE_PREFIX}${id}`;
 
-function newId() {
-  const random = Math.random().toString(36).slice(2, 8);
-  return `${Date.now().toString(36)}-${random}`;
-}
+export const baseName = (path) => String(path ?? '').split(/[\\/]/).pop();
 
-/**
- * Save a route and put it at the top of the recent list.
- * @param {{text: string, fileName: string|null, source?: string|null, downloadId?: number|null}} route
- * @returns {Promise<string>} the id to open it with
- */
-export async function saveRoute({ text, fileName, source = null, downloadId = null }) {
-  const id = newId();
-  const savedAt = Date.now();
-  const { [RECENT_KEY]: recent = [] } = await ext.storage.local.get(RECENT_KEY);
-  const next = [{ id, fileName, savedAt }, ...recent];
-  const dropped = next.splice(MAX_RECENT);
-  await ext.storage.local.set({
-    [routeKey(id)]: { text, fileName, source, downloadId, savedAt },
-    [RECENT_KEY]: next,
-  });
-  if (dropped.length) await ext.storage.local.remove(dropped.map((r) => routeKey(r.id)));
-  return id;
-}
+// ------------------------------------------------------------------ reading
 
 export async function loadRoute(id) {
   const key = routeKey(id);
   const { [key]: route = null } = await ext.storage.local.get(key);
   return route;
-}
-
-/** Remember the title and length shown in the recent list. */
-export async function describeRoute(id, { title, distance }) {
-  const { [RECENT_KEY]: recent = [] } = await ext.storage.local.get(RECENT_KEY);
-  const entry = recent.find((r) => r.id === id);
-  if (!entry) return;
-  entry.title = title;
-  entry.distance = distance;
-  await ext.storage.local.set({ [RECENT_KEY]: recent });
 }
 
 export async function listRecent() {
@@ -65,6 +41,49 @@ export async function getAutoOpen() {
   return value !== false;
 }
 
+/** A single value, so the last write simply wins. */
 export async function setAutoOpen(value) {
   await ext.storage.local.set({ [AUTO_OPEN_KEY]: Boolean(value) });
+}
+
+// ------------------------------------------- asking the background to write
+
+/**
+ * Save a route opened in a page and put it at the top of the recent list.
+ * @param {{text: string, fileName: string|null}} route
+ * @returns {Promise<string>} the id to open it with
+ */
+export function requestSaveRoute({ text, fileName }) {
+  return ext.runtime.sendMessage({ type: 'save-route', route: { text, fileName } });
+}
+
+/** Remember the title and length shown in the recent list. */
+export function requestDescribeRoute(id, { title, distance }) {
+  return ext.runtime.sendMessage({ type: 'describe-route', id, title, distance });
+}
+
+// ---------------------------------------------------------------- downloads
+
+/**
+ * The download a saved route came from, or null when it cannot be trusted.
+ *
+ * Firefox numbers downloads from scratch each time it starts, so a stored id
+ * can later belong to a different file. The id is only used when the file it
+ * points at is still the one that was recorded.
+ *
+ * @param {number|null} id
+ * @param {{path?: string|null, name?: string|null}} expected full path, or
+ *     just the file name when the path is not known
+ */
+export async function findDownload(id, { path = null, name = null } = {}) {
+  if (id === null || id === undefined || !ext?.downloads) return null;
+  if (!path && !name) return null;
+  try {
+    const [item] = await ext.downloads.search({ id });
+    if (!item || item.exists === false) return null;
+    if (path ? item.filename !== path : baseName(item.filename) !== name) return null;
+    return item;
+  } catch {
+    return null;
+  }
 }

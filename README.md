@@ -18,7 +18,8 @@ A temporary add-on is removed when Firefox restarts. See [Keeping it installed](
 - Shows the route on a map with start, finish, direction arrows, distance markers and waypoints.
 - Shows distance, climbing, descent and the high point.
 - Draws an elevation profile. Move over the profile or the route to read distance, height and gradient at that spot.
-- Offers four base maps: three from the Geospatial Information Authority of Japan (pale, standard, aerial photo) and OpenStreetMap.
+- Offers four base maps: three from the Geospatial Information Authority of Japan (pale, standard, aerial photo) and OpenStreetMap. Zoomed out past about 300 km across, the Japanese maps hand over to OpenStreetMap (see [Map credits](#map-credits)).
+- Reads files in the encoding they declare, so Japanese names in Shift_JIS or EUC-JP files come out right.
 - Opens files you drop into the window or pick with **Open file**.
 - Keeps the last 10 routes so they can be reopened from the toolbar button.
 - Has a switch for automatic opening, on the page the toolbar button opens.
@@ -34,12 +35,24 @@ Firefox does not let an extension read a downloaded file from disk. So the exten
 | A `data:` address | It decodes the address. |
 | Anything it cannot read back, such as a link that works once | The viewer opens and asks you to drop the file in. **Show the download in its folder** takes you to it. |
 
+Files built in a page are held for ten minutes in case a download follows, in session storage that Firefox clears when it closes. That storage holds about 10 MB in total, so only the three newest are kept and a file over 8 MB is not held at all; such a file opens the "drop it in" page instead. Nothing is held while automatic opening is switched off.
+
+**Show in folder** appears only when Firefox's download list still has the file under the same name. Firefox renumbers downloads each time it starts, so after a restart the button may be missing for older routes.
+
 ## Privacy
 
-- Route files are stored only in the extension's local storage on your computer.
+- Route files are stored only in the extension's local storage on your computer. The ten most recent are kept and older ones are deleted.
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of Firefox's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
-- The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives.
+- The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives. The extension accepts such a file only from a page of the site that made it.
+
+## Map credits
+
+The map shows the credit for whatever is on screen, in its bottom right corner.
+
+- Geospatial Information Authority of Japan tiles are credited as 「地理院タイル」, linked to [GSI's tile list](https://maps.gsi.go.jp/development/ichiran.html).
+- The aerial photo is made from Landsat 8 images at zoom levels 9 to 13, and GSI asks for those sources to be named, so the credit grows to include them at those zooms.
+- GSI's tiles at zoom 8 and below are built from other organisations' data and each needs a longer credit of its own. The viewer does not use them: zoomed out that far, it draws OpenStreetMap instead, with OpenStreetMap's credit.
 
 ## Keeping it installed
 
@@ -60,7 +73,7 @@ Release Firefox only keeps signed extensions. Either route works:
 
 ```sh
 npm install        # also needed before the commands below
-npm test           # unit tests for GPX parsing and totals
+npm test           # unit tests: GPX parsing and totals, saved routes, the background script
 npm run test:e2e   # loads the extension into Firefox and downloads test files
 npm run lint       # checks the extension with Mozilla's web-ext
 npm run start      # runs Firefox with the extension loaded and live reload
@@ -77,11 +90,13 @@ extension/
   manifest.json
   background.js          watches downloads and opens the viewer
   content/               the page scripts that notice GPX blobs
-  lib/store.js           saved routes and settings
+  lib/store.js           reading saved routes and settings, from any page
+  lib/routes.js          changing the saved routes (background script only)
+  lib/captures.js        GPX files noticed in pages, held briefly (background only)
   viewer/                the viewer page: map, totals, profile, GPX parsing
   vendor/maplibre/       MapLibre GL JS (BSD-3-Clause)
 test/
-  unit/                  Node tests for viewer/gpx.js
+  unit/                  Node tests, with a stand-in for the browser's extension API
   e2e/                   Firefox test and its test website
   fixtures/              sample GPX files
 ```

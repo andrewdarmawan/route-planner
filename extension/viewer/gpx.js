@@ -11,6 +11,35 @@ export function looksLikeGpx(text) {
   return typeof text === 'string' && /<gpx[\s>]/i.test(text.slice(0, 4096));
 }
 
+/**
+ * Decode a GPX file's bytes using the encoding its XML declaration names.
+ *
+ * Most files are UTF-8, but Japanese tools still write Shift_JIS and EUC-JP,
+ * and reading those as UTF-8 garbles every name in them.
+ *
+ * @param {ArrayBuffer|Uint8Array} bytes
+ * @returns {string}
+ */
+export function decodeGpxBytes(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  // A byte order mark settles it; TextDecoder strips it.
+  if (data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return new TextDecoder('utf-8').decode(data);
+  if (data[0] === 0xff && data[1] === 0xfe) return new TextDecoder('utf-16le').decode(data);
+  if (data[0] === 0xfe && data[1] === 0xff) return new TextDecoder('utf-16be').decode(data);
+
+  let head = '';
+  for (let i = 0; i < Math.min(data.length, 200); i++) head += String.fromCharCode(data[i]);
+  const declared = /^\s*<\?xml[^>]*\bencoding\s*=\s*["']([\w.:-]+)["']/i.exec(head)?.[1];
+  if (declared) {
+    try {
+      return new TextDecoder(declared).decode(data);
+    } catch {
+      // An encoding this browser does not know: fall through to UTF-8.
+    }
+  }
+  return new TextDecoder('utf-8').decode(data);
+}
+
 /** Great-circle distance in metres between two {lat, lon} points. */
 export function haversine(a, b) {
   const dLat = (b.lat - a.lat) * RAD;

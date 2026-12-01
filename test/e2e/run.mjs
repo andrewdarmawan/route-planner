@@ -23,6 +23,16 @@ const fixture = join(root, 'test', 'fixtures', 'loop.gpx');
 const artifacts = join(here, '.tmp');
 
 const gpx = await readFile(fixture);
+
+// The same route as a Japanese tool would write it: named 秩父ループ and
+// encoded as Shift_JIS, which reads as garbage if taken for UTF-8.
+const JAPANESE_NAME = '秩父ループ';
+const shiftJisGpx = (() => {
+  const text = gpx.toString('latin1').replace('encoding="UTF-8"', 'encoding="Shift_JIS"');
+  const [before, after] = text.split('Chichibu test loop');
+  const name = Buffer.from([0x92, 0x81, 0x95, 0x83, 0x83, 0x8b, 0x81, 0x5b, 0x83, 0x76]);
+  return Buffer.concat([Buffer.from(before, 'latin1'), name, Buffer.from(after, 'latin1')]);
+})();
 const page = await readFile(join(here, 'site', 'index.html'));
 
 // ------------------------------------------------------------ test website
@@ -39,6 +49,9 @@ const server = http.createServer((req, res) => {
   } else if (url.pathname === '/route.gpx') {
     res.writeHead(200, url.searchParams.has('raw') ? { 'content-type': 'text/plain' } : attachment('route.gpx'));
     res.end(gpx);
+  } else if (url.pathname === '/sjis.gpx') {
+    res.writeHead(200, url.searchParams.has('raw') ? { 'content-type': 'application/octet-stream' } : attachment('sjis.gpx'));
+    res.end(shiftJisGpx);
   } else if (url.pathname === '/once.gpx') {
     if (onceServed) {
       res.writeHead(410, { 'content-type': 'text/plain' }).end('gone');
@@ -122,16 +135,27 @@ async function noNewTabAfter(action, waitMs = 4000) {
   assert.equal((await driver.getAllWindowHandles()).length, before, 'a tab opened unexpectedly');
 }
 
-async function expectRoute({ fileName }) {
+async function expectRoute({ fileName, name = 'Chichibu test loop' }) {
   await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 15000, 'route never loaded');
   const url = await driver.getCurrentUrl();
   assert.match(url, /^moz-extension:\/\/[^/]+\/viewer\/index\.html\?id=/);
-  assert.equal(await driver.findElement(By.id('route-name')).getText(), 'Chichibu test loop');
+  assert.equal(await driver.findElement(By.id('route-name')).getText(), name);
   assert.match(await driver.findElement(By.id('route-source')).getText(), new RegExp(fileName));
   const stats = (await driver.findElement(By.id('stats')).getText()).replace(/\s+/g, ' ');
   assert.match(stats, /37\.3 ?km/i);
   assert.match(stats, /499 ?m/);
   return url;
+}
+
+/** Wait for a button that only appears once its download has been checked. */
+async function expectShown(id) {
+  const button = await driver.findElement(By.id(id));
+  await driver.wait(until.elementIsVisible(button), 5000, `#${id} never appeared`);
+}
+
+async function expectStaysHidden(id, waitMs = 1500) {
+  await driver.sleep(waitMs);
+  assert.equal(await driver.findElement(By.id(id)).isDisplayed(), false, `#${id} should not be offered`);
 }
 
 async function closeTabAndReturn(siteHandle) {
@@ -142,6 +166,7 @@ async function closeTabAndReturn(siteHandle) {
 // ------------------------------------------------------------------- tests
 
 let viewerOrigin = null;
+let staleDownload = null;
 try {
   await driver.installWebExtension(extensionDir, { permanent: false });
 
@@ -154,6 +179,7 @@ try {
     await driver.switchTo().window(await newTabAfter(click('direct')));
     const url = await expectRoute({ fileName: 'route.*\\.gpx' });
     viewerOrigin = url.match(/^moz-extension:\/\/[^/]+/)[0];
+    await expectShown('show-file');
     await driver.sleep(1500);
     await screenshot('viewer-direct');
     await closeTabAndReturn(siteHandle);
@@ -162,6 +188,23 @@ try {
   await step('a blob: download built in the page opens the viewer', async () => {
     await driver.switchTo().window(await newTabAfter(click('blob')));
     await expectRoute({ fileName: 'blob-route.*\\.gpx' });
+    await expectShown('show-file');
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('downloading the same blob: URL a second time opens the viewer again', async () => {
+    await driver.switchTo().window(await newTabAfter(click('blob-again')));
+    await expectRoute({ fileName: 'blob-route.*\\.gpx' });
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('a Shift_JIS file keeps its Japanese name, from a link and from a blob', async () => {
+    await driver.switchTo().window(await newTabAfter(click('sjis')));
+    await expectRoute({ fileName: 'sjis.*\\.gpx', name: JAPANESE_NAME });
+    await closeTabAndReturn(siteHandle);
+
+    await driver.switchTo().window(await newTabAfter(click('blob-sjis')));
+    await expectRoute({ fileName: 'blob-sjis.*\\.gpx', name: JAPANESE_NAME });
     await closeTabAndReturn(siteHandle);
   });
 
@@ -177,7 +220,21 @@ try {
     const message = await driver.wait(until.elementLocated(By.id('empty-message')), 10000);
     await driver.wait(until.elementIsVisible(message), 10000);
     assert.match(await message.getText(), /once.*could not be read automatically/);
+    await expectShown('empty-show');
     await screenshot('viewer-missing');
+    staleDownload = new URL(await driver.getCurrentUrl()).searchParams.get('download');
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('"Show in folder" is not offered when the download id points at another file', async () => {
+    assert.ok(viewerOrigin && staleDownload, 'no earlier download to reuse');
+    // What a link saved before a restart looks like afterwards: the id is
+    // real, but it now belongs to a different file.
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html?missing=another-ride.gpx&download=${staleDownload}`);
+    const message = await driver.wait(until.elementLocated(By.id('empty-message')), 10000);
+    await driver.wait(until.elementIsVisible(message), 10000);
+    await expectStaysHidden('empty-show');
     await closeTabAndReturn(siteHandle);
   });
 
@@ -213,7 +270,8 @@ try {
     await driver.get(`${viewerOrigin}/viewer/index.html`);
     await driver.wait(until.elementLocated(By.css('#recent-list a')), 10000);
     const recent = await driver.findElements(By.css('#recent-list a'));
-    assert.equal(recent.length, 4);
+    // direct, blob, blob again, Shift_JIS twice, data, direct again
+    assert.equal(recent.length, 7);
     assert.match(await recent[0].getText(), /Chichibu test loop\s+37\.3 km · /);
 
     await driver.findElement(By.id('file-input')).sendKeys(join(root, 'test', 'fixtures', 'route-no-elevation.gpx'));
@@ -221,7 +279,9 @@ try {
     assert.equal(await driver.findElement(By.id('route-name')).getText(), 'Flat route without elevation');
     assert.match(await driver.findElement(By.id('route-source')).getText(), /no elevation data/);
     assert.equal(await driver.findElement(By.id('profile-panel')).isDisplayed(), false);
-    assert.match(await driver.getCurrentUrl(), /\?id=/);
+    await driver.wait(until.urlContains('?id='), 5000, 'the opened file was never saved');
+    // A file chosen from disk has no download to show.
+    await expectStaysHidden('show-file', 500);
     await closeTabAndReturn(siteHandle);
   });
 
