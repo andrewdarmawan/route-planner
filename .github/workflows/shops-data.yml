@@ -118,6 +118,8 @@ jobs:
         # tiles. Ones already in the published file are reused, so only new
         # spots are asked for. If the tiles cannot be read the file is still
         # written, without heights, and the run shows a warning.
+        # The minimums are about half of what the first build found on
+        # 1 December 2026 (2,105 cherry, 427 ginkgo and 201 maple spots).
         run: |
           set -o pipefail
           curl --fail --silent --show-error --location --output earlier-spots.json \
@@ -125,7 +127,7 @@ jobs:
             || echo "No spots file published yet."
           node scripts/seasons/build.mjs spots trees.geojsonseq out/seasons-spots-japan.json \
             --osm "$OSM_TIME" --heights-from earlier-spots.json \
-            --min sakura=200 --min ginkgo=30 --min maple=20 \
+            --min sakura=1000 --min ginkgo=200 --min maple=100 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
