@@ -157,8 +157,10 @@ export function seasonPopupContent(spot) {
  * @param {{toast: (message: string) => void, onChange?: () => void}} options
  *     `onChange` is called when a layer is switched off or shows another
  *     day, so that a popup about a spot can be closed
- * @returns {{at: (map: object, point: {x: number, y: number}) => object|null}}
- *     `at` gives the spot drawn at a place on the screen, described for the popup
+ * @returns {{at: (map: object, point: {x: number, y: number}) => object|null, layer: (id: string) => object}}
+ *     `at` gives the spot drawn at a place on the screen, described for the
+ *     popup; `layer` gives one of the two layers, to ask whether it is
+ *     showing today (`showsToday`) and to hear when that changes (`listen`)
  */
 export function initSeasons(mapReady, options) {
   // For the tests, and for anyone keeping their own copies of the data files.
@@ -209,6 +211,7 @@ export function initSeasons(mapReady, options) {
       found.sort((a, b) => order.indexOf(b.layer.mapLayer) - order.indexOf(a.layer.mapLayer));
       return found[0].spot;
     },
+    layer: (id) => layers.find((layer) => layer.id === id),
   };
 }
 
@@ -243,6 +246,9 @@ function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) 
   let wired = false;
   /** Switched on, but the data could not be downloaded. */
   let failed = false;
+  /** Told when the layer is switched, or shows another day. */
+  const listeners = [];
+  const tell = () => listeners.forEach((listener) => listener());
 
   // One row for each kind of tree, with how many spots are at their best.
   const counts = {};
@@ -292,6 +298,7 @@ function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) 
     failed = false;
     showLegendSection(`legend-${layer.id}`, on);
     setting.set(layer.id, on ? 'on' : null);
+    tell();
     const map = await mapReady;
     if (on && !map.getSource(SOURCE)) {
       wire(map);
@@ -321,6 +328,7 @@ function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) 
 
   async function showDay() {
     todayButton.disabled = dayInput.value === todayInJapan();
+    tell();
     const map = await mapReady;
     if (!spots || !map.getSource(SOURCE)) return;
     onChange();
@@ -357,6 +365,10 @@ function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) 
     retry() {
       if (failed && toggle.checked) apply();
     },
+    id: layer.id,
+    /** Whether the layer is on and the day it shows is today. */
+    showsToday: () => toggle.checked && formatDay(day()) === todayInJapan(),
+    listen: (listener) => listeners.push(listener),
     at(map, point) {
       if (!toggle.checked || !spots || !map.getLayer(LAYER)) return null;
       const reach = 4;

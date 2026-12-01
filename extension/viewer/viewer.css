@@ -767,6 +767,36 @@ button.primary {
   color: inherit;
 }
 
+/* Reports from the places themselves: a white disc with the state's colour inside */
+
+#legend .reports-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#legend .reports-switch input {
+  margin: 2px 0 0;
+}
+
+#legend .report-dot {
+  flex: none;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #343a40;
+}
+
+.report-popup .stage i {
+  border-color: #fff !important;
+  box-shadow: 0 0 0 1px #343a40;
+}
+
 #legend .seasons-list small {
   margin-left: auto;
 }

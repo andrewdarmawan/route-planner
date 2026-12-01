@@ -124,7 +124,7 @@ Click a dot for the estimated dates (first flowers and full bloom, or leaves tur
 
 What to keep in mind:
 
-- **The dates are worked out, not reported.** Nobody looks at each spot: its stage comes from the nearest of 58 cities and the spot's height. Sites such as [tenki.jp](https://tenki.jp/kouyou/) publish what several hundred well-known places report each day (色づき始め, 見頃, 落葉; for blossom, つぼみ to 満開). Their terms do not allow that to be copied into a data file here, so each legend and each spot's popup links to tenki.jp instead ([blossom](https://tenki.jp/sakura/), [autumn colours](https://tenki.jp/kouyou/)).
+- **The dates are worked out, not reported.** Nobody looks at each spot: its stage comes from the nearest of 58 cities and the spot's height. For what the places themselves report, see [Autumn colour reports](#autumn-colour-reports) below. Each legend and each spot's popup also links to tenki.jp ([blossom](https://tenki.jp/sakura/), [autumn colours](https://tenki.jp/kouyou/)).
 - **The dates are a rule of thumb.** Expect several days either way, more in the mountains and far from any of the 58 cities. A valley, a north slope, the species of cherry and the weather of the last fortnight all move the real date. The popup says "about" for that reason.
 - **Out of season, and for years ahead, the dates are the usual ones.** This season's observations move this season only, and only once the cities nearby have reported.
 - **OpenStreetMap knows a small share of the trees.** Where nobody has mapped the species, or the park's name does not give it away, there is no dot. No dot does not mean no blossom. On 1 December 2026 the build found about 2,700 spots in all of Japan: about 2,050 for cherry (more than half of them groups of mapped trees, the rest named trees and named places), 430 for ginkgo and 190 for maple. Autumn colour is the thinnest: few maples are mapped by species.
@@ -134,6 +134,24 @@ What to keep in mind:
 
 Other kinds of tree can be added in `SEASON_KINDS` in `extension/viewer/seasons.js`, if the agency publishes dates for them.
 
+### Autumn colour reports
+
+[tenki.jp](https://tenki.jp/kouyou/) (the Japan Weather Association) publishes, for several hundred well-known places, what each place itself reported that day: still green (青葉), starting to turn (色づき始め), at its best (紅葉見頃), starting to fade (色あせ始め) or fallen (落葉). It updates them once a day, at 15:00.
+
+Tick **What the places report today, from tenki.jp** in the autumn legend (in the viewer, or in the Autumn colours section of the Layers panel on Strava) to show them over the estimated dots, as larger white-ringed discs in the state's colour. They show only while the autumn layer shows today. Click a disc in the viewer, or hover over it on Strava, for its name, its town, what it reported and when, and its usual best weeks; the viewer's popup links to the place's page on tenki.jp.
+
+How it works, and why this way:
+
+- **Your own browser reads tenki.jp's pages**, inside the extension, when the reports are switched on. tenki.jp's terms (revised 2024-06-20) allow private use and reading with a browser, and do not allow its content to be copied out, republished, or collected by other programs. So no job in this repository reads tenki.jp, and nothing read from it is published anywhere: it stays in the extension's storage on your computer. This is for one person's own riding; it is not something to share.
+- **Only the prefecture in the middle of the map is read**, once the map is zoomed in to 7 or closer and has been still for a moment. Its listing pages are read one a second, then each place's own page once, ever, for its address. A prefecture is read again after three hours. Requests carry no cookies and no `Referer`.
+- **tenki.jp gives no map position**, so each address is looked up once with the address search of the Geospatial Information Authority of Japan (the search 地理院地図 uses). Which prefecture is in the middle of the map comes from GSI's reverse lookup, asked once for each square of about 10 km and kept. A place whose address cannot be found is left off the map and counted in the legend, and tried again a week later.
+
+What to keep in mind:
+
+- **The reading of tenki.jp's pages was written from how they looked on 1 December 2026**, and the automated tests use pages made to match. It has not yet been checked against the live pages in a real browser. If tenki.jp changes its pages, the legend says "tenki.jp could not be read" or a prefecture shows no reports; `extension/lib/autumn-reports.js` is the file to update. A page that does not name the prefecture asked for is refused, so a change of tenki.jp's numbering shows as an error, not as the wrong places.
+- **Blossom reports are not read yet.** tenki.jp's cherry blossom pages are a different layout and are out of season until February.
+- **Okinawa has no autumn colour pages** on tenki.jp.
+
 ## Street View
 
 Click anywhere on the map and a small popup offers **Street View here**. It opens Google Maps' Street View at that spot in a new tab. When the spot is on the route, the view faces the way the route runs. Google shows the panorama nearest to that spot, so a click a little off a road still lands on it.
@@ -142,12 +160,12 @@ Google does not allow Street View images to be drawn on a map that is not Google
 
 ## Layers on Strava's map
 
-On Strava's map pages (the route builder at `https://www.strava.com/maps/create`, and the other pages under `/maps`), a **Layers** button sits in the map's top right corner. It opens a small panel with the viewer's four layers, drawn straight onto Strava's map while you plan:
+On Strava's map pages (the route builder at `https://www.strava.com/maps/create`, and the other pages under `/maps`), a **Layers** button sits in the map's top right corner. It opens a small panel with the viewer's layers, drawn straight onto Strava's map while you plan:
 
 - **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. Hover over a road to see its name and count.
 - **Rain radar**: JMA's rain for the past hour and the next hour's forecast, with a time slider and **Now** to jump back to the newest picture. It refreshes every 2½ minutes while on.
 - **Shops**: convenience stores (a letter per chain) and michi-no-eki. Hover over a badge to see its name and opening hours.
-- **Cherry blossom** and **Autumn colours**, two layers: cherry spots, and ginkgo and maple spots, coloured by how they look on the day chosen for that layer (today unless you pick another), with how many are at their best. Hover over a dot for its name, stage and usual dates.
+- **Cherry blossom** and **Autumn colours**, two layers: cherry spots, and ginkgo and maple spots, coloured by how they look on the day chosen for that layer (today unless you pick another), with how many are at their best. Hover over a dot for its name, stage and usual dates. Autumn colours can also show what the places report today, from tenki.jp (see [Autumn colour reports](#autumn-colour-reports)).
 
 The panel remembers which layers were on, and whether it was open, for the next visit. Clicks on the map stay Strava's, so placing route points works as before; the layers only answer the mouse hovering.
 
@@ -184,10 +202,11 @@ This was checked on Strava's real pages on 2026-12-01, signed out, in Chromium: 
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
 - Nothing is sent to Google unless you follow a **Street View here** or **Google Maps here** link or click the **Google Maps here** button on Strava, which open Google Maps at that spot.
 - On Strava's map pages the extension adds its button and reads two things, only when the button is clicked: the end of the page address, and the addresses of the map tiles the page loaded last, without the part after `?`. They go to the extension's background script to work out the place, and nowhere else. It reads nothing from your Strava account or routes. Before moving the Google Maps tab it opened, the extension looks at that one tab's address, to leave it alone if it no longer shows Google Maps.
-- On Strava's map pages, the layers' data (traffic tiles, rain pictures, the shops file) is fetched by the extension's background script, from the same three hosts as in the viewer and nowhere else, with no cookies and no `Referer`. Strava's page never contacts those hosts, and they are not told about Strava. Nothing is fetched while all layers are off. The extension reads only the map's position from Strava's page, to keep the layers in step.
+- On Strava's map pages, the layers' data (traffic tiles, rain pictures, the shops and seasons files, and the autumn colour reports with their two lookups) is fetched by the extension's background script, from the same hosts as in the viewer and nowhere else, with no cookies and no `Referer`. Strava's page never contacts those hosts, and they are not told about Strava. Nothing is fetched while all layers are off. The extension reads only the map's position from Strava's page, to keep the layers in step.
 - While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
 - The first time the shops layer is switched on, the viewer downloads one file for all of Japan from `raw.githubusercontent.com` (this repository's `data` branch). GitHub sees that request, but nothing in it says which area you are looking at.
 - The first time the blossom or the autumn layer is switched on, the viewer downloads two files for all of Japan from the same place. Again nothing in the request says which area you are looking at, or which day. The weather agency and the elevation tiles are only read by the jobs that build those files, never by the viewer.
+- While the autumn colour reports are switched on (and the autumn layer shows today), the viewer, or on Strava the extension's background script, reads tenki.jp's autumn colour pages for the prefecture in the middle of the map, and asks the Geospatial Information Authority of Japan (`msearch.gsi.go.jp` and `mreversegeocoder.gsi.go.jp`) where a place's address is and which prefecture a point is in. The point sent is the middle of a square of about 10 km, not the exact place you are looking at. tenki.jp sees which prefecture you are looking at; GSI sees that square and the places' addresses. What is read is kept in the extension's storage on your computer. Nothing is requested from either while the reports are off.
 - While the rain layer is switched on, the viewer requests rain pictures and their time list from `www.jma.go.jp`, the Japan Meteorological Agency, which then sees the area too. Nothing is requested from it while the layer is off.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of the browser's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - **Open in Strava** sends the route to Strava only when you click it. The extension hands the route only to the Strava tab that button opened. Inside that tab it passes the route to Strava's page as a message, so scripts running on Strava's page could see it too.
@@ -310,6 +329,7 @@ test/
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
 - The automated tests give the shops layer a small made-up data file. The real data (about 50,000 places) was built and looked at in the viewer by hand on 2026-12-01 (see [Shops layer](#shops-layer)).
 - The automated tests give the blossom and autumn layers small made-up data files, and test the reading of the weather agency's pages against pages written to match the real ones. The real pages, the real elevation tiles and the real OpenStreetMap extract were first read by the build jobs on 2026-12-01: 58 cities for cherry, 51 for maple and 47 for ginkgo, and all but two spots got a height. The review of that change checked the dates, the cities' positions and a sample of heights against the sources, went through the spots' names, and looked at the real data in the viewer in Chromium (see [Blossom and autumn layers](#blossom-and-autumn-layers)).
+- The automated tests read the autumn colour reports from stand-in pages made to match tenki.jp's. They have not been checked against tenki.jp's live pages yet (see [Autumn colour reports](#autumn-colour-reports)).
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - **Google Maps here** on Strava was checked on the real pages signed out, in Chromium. The signed-in pages and Firefox have only been tested on a stand-in for Strava's page (see [Google Maps here](#google-maps-here)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.

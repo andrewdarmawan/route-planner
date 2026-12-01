@@ -253,12 +253,19 @@
 
   // ------------------------------------------------------------ the map coming and going
 
-  let lastZoomSent = null;
+  let lastViewSent = null;
   const sendView = () => {
     const zoom = map ? Math.round(map.getZoom() * 10) / 10 : null;
-    if (zoom === lastZoomSent) return;
-    lastZoomSent = zoom;
-    post({ op: 'view', zoom });
+    // The middle of the map, to a tenth of a degree: enough to tell which
+    // prefecture is looked at (the autumn colour reports are read by
+    // prefecture), and sent only when it moves that far.
+    const centre = map ? map.getCenter() : null;
+    const lng = centre ? Math.floor(centre.lng * 10) / 10 + 0.05 : null;
+    const lat = centre ? Math.floor(centre.lat * 10) / 10 + 0.05 : null;
+    const view = `${zoom}/${lng}/${lat}`;
+    if (view === lastViewSent) return;
+    lastViewSent = view;
+    post({ op: 'view', zoom, lng, lat });
   };
   let viewTimer = null;
   const onMove = () => {
@@ -285,7 +292,7 @@
     letGo(old);
     old?.off?.('move', onMove);
     map = current;
-    lastZoomSent = undefined;
+    lastViewSent = undefined;
     if (map) {
       addProtocol();
       keepInStep();
@@ -382,7 +389,7 @@
     switch (message.op) {
       case 'hello':
         post({ op: 'map', present: Boolean(map) });
-        lastZoomSent = undefined;
+        lastViewSent = undefined;
         sendView();
         break;
       case 'source':

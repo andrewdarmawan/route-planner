@@ -88,7 +88,13 @@
         </div>
         <ul id="autumn-list" class="seasons-list"></ul>
         <p>Bigger, brighter dots are nearer their best colour that day; grey ones are out of season. These are estimates from the weather agency's cities, not reports from each spot. Click a dot for its dates.</p>
-        <p><span id="autumn-data-note"></span> What the places report today: <a href="https://tenki.jp/kouyou/" target="_blank" rel="noopener">tenki.jp</a>.</p>
+        <p id="autumn-data-note"></p>
+        <label class="reports-switch" title="Your browser reads tenki.jp's autumn colour pages for the prefecture in the middle of the map. What it reads stays on this computer.">
+          <input id="autumn-reports-toggle" type="checkbox" />
+          <span>What the places report today, from <a href="https://tenki.jp/kouyou/" target="_blank" rel="noopener">tenki.jp</a></span>
+        </label>
+        <ul id="autumn-reports-list" class="seasons-list reports-list" hidden></ul>
+        <p id="autumn-reports-note" hidden></p>
       </section>
     </aside>
 

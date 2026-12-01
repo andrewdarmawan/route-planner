@@ -10,6 +10,7 @@ import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 
 import { $, element, setting, showLegendSection } from './dom.js';
 import { initRain } from './rain-layer.js';
+import { initReports, reportPopupContent } from './reports-layer.js';
 import { initSeasons, seasonPopupContent } from './seasons-layer.js';
 import { initShops, shopPopupContent } from './shops-layer.js';
 import { googleMapsUrl, googleZoom } from '../lib/google-maps.js';
@@ -135,13 +136,16 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
       if (popup?.getElement()?.querySelector('.shop-popup')) popup.remove();
     },
   });
-  const seasons = initSeasons(mapReady, {
-    toast,
-    // A popup about a spot goes when the layer does, or shows another day.
-    onChange: () => {
-      if (popup?.getElement()?.querySelector('.season-popup')) popup.remove();
-    },
-  });
+  // A popup about a spot goes when the layer does, or shows another day.
+  const closeSeasonPopup = () => {
+    if (popup?.getElement()?.querySelector('.season-popup')) popup.remove();
+  };
+  const seasons = initSeasons(mapReady, { toast, onChange: closeSeasonPopup });
+  // What the places themselves report today goes with the autumn layer, while it shows today.
+  const autumn = seasons.layer('autumn');
+  const reports = initReports(mapReady, { shown: autumn.showsToday, onShownChange: autumn.listen, toast, onChange: closeSeasonPopup });
+  /** The report or, failing that, the estimated spot at a place on the screen. */
+  const seasonAt = (map, point) => reports.at(map, point) ?? seasons.at(map, point);
 
   // For development and for anyone hosting their own copy of the tiles.
   const url = setting.get('traffic-url') || TRAFFIC_TILES_URL;
@@ -190,7 +194,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
     function openPopup(lngLat, feature, heading, shop, season) {
       const box = element('div', 'spot-popup');
       if (shop) box.append(shopPopupContent(shop));
-      if (season) box.append(seasonPopupContent(season));
+      if (season) box.append(season.report ? reportPopupContent(season.report) : seasonPopupContent(season));
       if (feature) box.append(roadPopupContent(describeRoad(feature.properties)));
       const links = element('div', 'out-links');
       for (const link of [streetViewLink(lngLat, heading), googleMapsLink(lngLat, map.getZoom())]) {
@@ -217,7 +221,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
       // Looked up now, while the map is as it was when clicked.
       const [feature] = roadsAt(map, event.point);
       const shop = shops.at(map, event.point);
-      const season = seasons.at(map, event.point);
+      const season = seasonAt(map, event.point);
       const heading = routeHeadingAt(event);
       const { lngLat } = event;
       // Wait to see whether this turns out to be a double-click.
@@ -236,7 +240,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
       requestAnimationFrame(() => {
         const { point } = pending;
         pending = null;
-        map.getCanvas().style.cursor = roadsAt(map, point).length || shops.at(map, point) || seasons.at(map, point) ? 'pointer' : '';
+        map.getCanvas().style.cursor = roadsAt(map, point).length || shops.at(map, point) || seasonAt(map, point) ? 'pointer' : '';
       });
     });
   });

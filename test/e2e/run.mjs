@@ -773,6 +773,79 @@ try {
     await closeTabAndReturn(siteHandle);
   });
 
+  await step('with reports switched on, the autumn layer shows what the places near the middle of the map report today, read from tenki.jp', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    // Stand-ins for tenki.jp and the two lookups, on the test website.
+    await driver.executeScript(
+      `localStorage.setItem('seasons-spots-url', arguments[0] + 'seasons-spots-japan.json');
+       localStorage.setItem('seasons-dates-url', arguments[0] + 'seasons-dates-japan.json');
+       localStorage.setItem('reports-url', arguments[0] + 'tenki');
+       localStorage.setItem('geocoder-url', arguments[0] + 'gsi/search');
+       localStorage.setItem('reverse-geocoder-url', arguments[0] + 'gsi/reverse');`,
+      site,
+    );
+    await driver.executeAsyncScript('browser.storage.local.remove("autumnReports").then(arguments[arguments.length - 1])');
+    await driver.navigate().refresh();
+    const data = (name) => driver.executeScript('return document.body.dataset[arguments[0]]', name);
+    const state = (value) => driver.wait(until.elementLocated(By.css(`body[data-autumn-reports="${value}"]`)), 30000);
+    const before = { ...requests.reports };
+    const since = () => Object.fromEntries(Object.entries(requests.reports).map(([key, value]) => [key, value - before[key]]));
+    try {
+      await driver.findElement(By.id('file-input')).sendKeys(fixture);
+      await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+      const webgl = await driver.executeScript("return Boolean(document.createElement('canvas').getContext('webgl2'))");
+      if (!webgl) {
+        console.log('        (this Firefox has no WebGL, so the reports were not checked; try HEADED=1)');
+        return;
+      }
+      await driver.wait(until.elementLocated(By.css('body[data-map="ready"]')), 15000);
+      await driver.findElement(By.id('autumn-toggle')).click();
+      await driver.wait(until.elementLocated(By.css('body[data-autumn="on"]')), 10000);
+      assert.equal(await driver.findElement(By.id('autumn-reports-toggle')).isSelected(), false, 'the reports start switched off');
+      await driver.sleep(1500);
+      assert.deepEqual(since(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read before the reports were switched on');
+
+      // Switched on: the prefecture in the middle of the map, its two pages, and each place looked up once.
+      await driver.findElement(By.id('autumn-reports-toggle')).click();
+      await state('on');
+      assert.deepEqual(since(), { listings: 2, places: 3, searches: 2, reverse: 1 });
+      assert.equal(await data('autumnReportsPlaced'), '2');
+      await driver.wait(async () => Number(await data('autumnReportsDrawn')) === 2, 15000, 'the reports never reached the map');
+      assert.match(await driver.findElement(By.id('autumn-reports-note')).getText(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
+      assert.match(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /tenki\.jp（日本気象協会）[\s\S]*国土地理院 住所検索/);
+      await screenshot('viewer-autumn-reports');
+
+      // The first place is on the route's start: a click says what it reported.
+      const [x, y] = await driver.executeScript(
+        `const r = document.querySelector('.marker-start').getBoundingClientRect();
+         return [r.left + r.width / 2, r.top + r.height / 2];`,
+      );
+      await driver.actions().move({ x: Math.round(x), y: Math.round(y) }).click().perform();
+      const popup = await driver.wait(until.elementLocated(By.css('.spot-popup .report-popup')), 5000);
+      assert.match(await popup.getText(), /長瀞[\s\S]*長瀞町[\s\S]*At its best \(紅葉見頃\)[\s\S]*Reported \d{1,2} [A-Z][a-z]{2}, 15:00 by the place itself, on tenki\.jp\./);
+      assert.equal(await popup.findElement(By.css('a')).getAttribute('href'), `${site}tenki/kouyou/3/14/90001.html`);
+
+      // Another day takes them off the map; a new visit brings them back from what was kept.
+      await driver.executeScript("const box = document.getElementById('autumn-day'); box.value = '2026-11-22'; box.dispatchEvent(new Event('change', { bubbles: true }));");
+      await state('off');
+      assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 0);
+      await driver.navigate().refresh();
+      await driver.findElement(By.id('file-input')).sendKeys(fixture);
+      await state('on');
+      await driver.wait(async () => Number(await data('autumnReportsDrawn')) === 2, 15000, 'the reports did not come back');
+      assert.deepEqual(since(), { listings: 2, places: 3, searches: 2, reverse: 1 }, 'tenki.jp was asked again for what was kept');
+      await driver.findElement(By.id('autumn-reports-toggle')).click();
+      await state('off');
+    } finally {
+      await driver.executeScript(
+        "for (const key of ['seasons-spots-url', 'seasons-dates-url', 'reports-url', 'geocoder-url', 'reverse-geocoder-url', 'autumn', 'autumn-reports']) localStorage.removeItem(key);",
+      );
+      await driver.executeAsyncScript('browser.storage.local.remove("autumnReports").then(arguments[arguments.length - 1])');
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
   await step('OpenStreetMap tile requests from the viewer name the app, and no others do', async () => {
     const tile = 'https://tile.openstreetmap.org/0/0/0.png';
     await driver.switchTo().newWindow('tab');

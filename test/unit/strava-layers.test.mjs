@@ -55,7 +55,23 @@ test('anything else is refused, so the page cannot ask for other files', () => {
 
 test('the background fetches only the layers’ own files', () => {
   const urls = layerUrls(undefined);
-  assert.deepEqual(urls, { traffic: TRAFFIC_TILES_URL, rain: RAIN_BASE_URL, shops: SHOPS_DATA_URL, seasonsSpots: SEASONS_SPOTS_URL, seasonsDates: SEASONS_DATES_URL });
+  assert.deepEqual(urls, {
+    traffic: TRAFFIC_TILES_URL,
+    rain: RAIN_BASE_URL,
+    shops: SHOPS_DATA_URL,
+    seasonsSpots: SEASONS_SPOTS_URL,
+    seasonsDates: SEASONS_DATES_URL,
+    reports: 'https://tenki.jp',
+    geocoder: 'https://msearch.gsi.go.jp/address-search/AddressSearch',
+    reverseGeocoder: 'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress',
+  });
+  // The autumn colour reports: tenki.jp's listing and place pages and the two lookups, and nothing else there.
+  assert.ok(layerFetchAllowed('https://tenki.jp/kouyou/3/16/', urls));
+  assert.ok(layerFetchAllowed('https://tenki.jp/kouyou/3/16/34655.html', urls));
+  assert.ok(layerFetchAllowed('https://msearch.gsi.go.jp/address-search/AddressSearch?q=%E6%9D%B1', urls));
+  assert.ok(layerFetchAllowed('https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat=35.65&lon=139.25', urls));
+  assert.equal(layerFetchAllowed('https://tenki.jp/forecast/3/16/', urls), false);
+  assert.equal(layerFetchAllowed('https://tenki.jp/', urls), false);
   assert.ok(layerFetchAllowed(SEASONS_SPOTS_URL, urls));
   assert.ok(layerFetchAllowed(SEASONS_DATES_URL, urls));
   assert.ok(layerFetchAllowed(TRAFFIC_TILES_URL, urls));
