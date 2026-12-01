@@ -95,12 +95,12 @@ Switch **Shops** on in the toolbar to mark convenience stores and michi-no-eki (
 
 Zoomed out, badges that would overlap give way to each other, michi-no-eki first, so a city shows a sample rather than a solid mass. From street level every one is drawn.
 
-The data is from [OpenStreetMap](https://www.openstreetmap.org/copyright). It comes as one file for all of Japan, about a megabyte to download, which the viewer fetches the first time the layer is switched on. A job in this repository rebuilds that file on the 3rd of each month from [Geofabrik's extract of Japan](https://download.geofabrik.de/asia/japan.html) and publishes it on the repository's `data` branch (see [Development](#development)). The viewer does not ask OpenStreetMap's own servers anything, and nothing about the area you are looking at is sent anywhere.
+The data is from [OpenStreetMap](https://www.openstreetmap.org/copyright). It comes as one file for all of Japan, about a megabyte to download, which the viewer fetches the first time the layer is switched on. A job in this repository rebuilds that file on the 3rd of each month from a daily extract of Japan ([OpenStreetMap France's](https://download.openstreetmap.fr/extracts/asia/), or [Geofabrik's](https://download.geofabrik.de/asia/japan.html) when that is slow or down) and publishes it on the repository's `data` branch (see [Development](#development)). The viewer does not ask OpenStreetMap's own servers anything, and nothing about the area you are looking at is sent anywhere.
 
 What to keep in mind:
 
 - **It is up to a month old, and only as good as OpenStreetMap.** A store that closed last week may still be shown, a new one may be missing, and opening hours are mapped for some places only. The legend shows the date of the data.
-- **A michi-no-eki is found by its name.** OpenStreetMap has no tag of its own for them, so the layer takes rest areas and service areas whose name says 道の駅. One that is mapped some other way is missed.
+- **A michi-no-eki is found by its name.** OpenStreetMap has no tag of its own for them, so the layer takes rest areas and service areas whose name says 道の駅. One that is mapped some other way is missed: on 1 December 2026 the rule found about 1,000 of the roughly 1,230 that exist. A station mapped more than once (its building, its grounds, its car park) is shown once.
 - **Chains are told apart by the brand and name tags.** A store with neither gets the plain C badge.
 - **Until the job has run once on the main branch, there is no file**, and the layer says "Not available".
 
@@ -235,7 +235,7 @@ test/
 - Files without elevation data show no profile yet.
 - Private windows are ignored.
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
-- The shops layer has been tested with a small made-up data file. The real file is first built when the job runs (see [Shops layer](#shops-layer)).
+- The automated tests give the shops layer a small made-up data file. The real data (about 50,000 places) was built and looked at in the viewer by hand on 2026-12-01 (see [Shops layer](#shops-layer)).
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.
 - In Chrome, a file downloaded from a `data:` address is not opened automatically (see [Chrome](#chrome)).

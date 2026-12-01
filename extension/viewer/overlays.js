@@ -118,7 +118,13 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
   const zoomHint = $('traffic-zoom-hint');
   buildLegend();
   initRain(mapReady, { toast });
-  const shops = initShops(mapReady, { toast });
+  const shops = initShops(mapReady, {
+    toast,
+    // A popup about a shop goes when the shops do.
+    onOff: () => {
+      if (popup?.getElement()?.querySelector('.shop-popup')) popup.remove();
+    },
+  });
 
   // For development and for anyone hosting their own copy of the tiles.
   const url = setting.get('traffic-url') || TRAFFIC_TILES_URL;

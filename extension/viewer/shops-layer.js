@@ -75,10 +75,10 @@ export function shopPopupContent(shop) {
  * switched on; then the data file for all of Japan is downloaded once.
  *
  * @param {Promise<import('../vendor/maplibre/maplibre-gl.mjs').Map>} mapReady resolves once the style has loaded
- * @param {{toast: (message: string) => void}} options
+ * @param {{toast: (message: string) => void, onOff?: () => void}} options `onOff` is called when the layer is switched off
  * @returns {{at: (map: object, point: {x: number, y: number}) => object|null}} `at` gives the place drawn at a spot on the screen, described for the popup
  */
-export function initShops(mapReady, { toast }) {
+export function initShops(mapReady, { toast, onOff = () => {} }) {
   const toggle = $('shops-toggle');
   const zoomHint = $('shops-zoom-hint');
   const dataNote = $('shops-data-note');
@@ -165,6 +165,7 @@ export function initShops(mapReady, { toast }) {
       }
     }
     if (map.getLayer(LAYER)) map.setLayoutProperty(LAYER, 'visibility', toggle.checked ? 'visible' : 'none');
+    if (!toggle.checked) onOff();
     zoomHint.hidden = map.getZoom() >= SHOPS_MIN_ZOOM;
     delete document.body.dataset.shopsDrawn;
     document.body.dataset.shops = toggle.checked ? 'on' : 'off';

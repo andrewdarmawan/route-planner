@@ -24,6 +24,8 @@ test('chains are recognised in Japanese and English, by brand before name', () =
   const brand = (tags) => shopBrand(tags)?.id ?? null;
   assert.equal(brand({ brand: 'セブン-イレブン' }), 'seven');
   assert.equal(brand({ name: '7-Eleven Chichibu' }), 'seven');
+  // Spelled with a minus sign, as some stores are.
+  assert.equal(brand({ name: 'セブン−イレブン 秩父店' }), 'seven');
   assert.equal(brand({ 'brand:en': 'FamilyMart' }), 'familymart');
   assert.equal(brand({ name: 'ローソン 横瀬店' }), 'lawson');
   assert.equal(brand({ brand: 'ローソンストア100' }), 'lawson100');
@@ -108,6 +110,30 @@ test('the data file keeps wanted places once each, and reads back as map feature
   assert.equal(byId.n6.properties.icon, 'michi_no_eki');
   assert.equal(byId.w21.properties.icon, 'brand-lawson');
   assert.ok(byId.n6.properties.rank < byId.n1.properties.rank, 'a michi-no-eki outranks a store when badges collide');
+});
+
+test('a michi-no-eki mapped more than once is kept once, and two that share a name far apart are both kept', () => {
+  const rest = (id, lon, lat, name) => point(id, lon, lat, { highway: 'rest_area', name });
+  const { file, counts } = shopsFile([
+    // One station spelled three ways, a few metres apart.
+    rest('n1', 133.6800, 35.2800, '道の駅 蒜山高原'),
+    rest('n2', 133.6801, 35.2801, '道の駅蒜山高原'),
+    rest('n3', 133.6802, 35.2800, '道の駅「蒜山高原」'),
+    // Its car park under another name, 300 m away.
+    rest('n4', 133.6830, 35.2810, '道の駅蒜山高原駐車ゾーン'),
+    // The same name again 3 km away: still the same station.
+    rest('n5', 133.7100, 35.2900, '道の駅 蒜山高原'),
+    // Two real stations with one name, at opposite ends of the country.
+    rest('n6', 141.3300, 40.4200, '道の駅なんごう'),
+    rest('n7', 131.3800, 31.5400, '道の駅なんごう'),
+    // Another station 760 m from the first, under its own name.
+    rest('n8', 133.6880, 35.2820, '道の駅 風の家'),
+    // Stores are never merged, however close or alike.
+    point('n9', 139.0000, 36.0000, { shop: 'convenience', name: '山田商店' }),
+    point('n10', 139.0001, 36.0000, { shop: 'convenience', name: '山田商店' }),
+  ]);
+  assert.deepEqual(counts, { michi_no_eki: 4, convenience: 2 });
+  assert.deepEqual(file.places.map((row) => row[5]).sort(), ['n1', 'n10', 'n6', 'n7', 'n8', 'n9']);
 });
 
 test('a file in another layout is refused, and rows it cannot draw are skipped', () => {

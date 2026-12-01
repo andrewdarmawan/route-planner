@@ -1,9 +1,10 @@
 # Builds the data file for the viewer's shops layer from OpenStreetMap and
 # puts it on the `data` branch, where the viewer downloads it from.
 #
-# It takes Geofabrik's daily extract of Japan, which is what OpenStreetMap
-# asks bulk users to use instead of its live servers, keeps the kinds of
-# place listed in extension/viewer/shops.js, and writes one small file.
+# It takes a daily extract of Japan (OpenStreetMap France's, or Geofabrik's),
+# which is what OpenStreetMap asks bulk users to use instead of its live
+# servers, keeps the kinds of place listed in extension/viewer/shops.js, and
+# writes one small file.
 #
 # On a pull request it only builds, so a change to the lists can be checked
 # before it is merged. The file is published from the main branch only.
@@ -37,7 +38,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Long enough for the slow Geofabrik fallback below (about 65 minutes).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -49,7 +51,22 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y osmium-tool
 
       - name: Download the OpenStreetMap extract of Japan
-        run: curl --fail --location --retry 3 --output japan.osm.pbf https://download.geofabrik.de/asia/japan-latest.osm.pbf
+        # Geofabrik limits how fast GitHub's machines may download: about
+        # 0.7 MB a second when this was first run, over an hour for this file.
+        # So OpenStreetMap France's daily extract of Japan is tried first, and
+        # given up on if it is no faster. Geofabrik's is the fallback, with
+        # as long as it takes, picking up where it left off after a break.
+        run: |
+          fetch() {
+            curl --fail --location --no-progress-meter --output japan.osm.pbf \
+              --write-out '%{url_effective}: %{size_download} bytes at %{speed_download} bytes a second\n' "$@"
+          }
+          if ! fetch --speed-limit 2000000 --speed-time 120 https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf; then
+            echo "The first source failed or was too slow. Trying Geofabrik."
+            rm -f japan.osm.pbf
+            fetch --retry 5 --retry-all-errors --continue-at - https://download.geofabrik.de/asia/japan-latest.osm.pbf
+          fi
+          ls -l japan.osm.pbf
 
       - name: Keep the places the layer shows
         run: |
@@ -63,8 +80,13 @@ jobs:
         run: |
           set -o pipefail
           mkdir out
+          # How recent the data is: from the file's header where the extract
+          # says, otherwise from the newest object in it (which reads it all).
+          osm="$(osmium fileinfo -g header.option.osmosis_replication_timestamp japan.osm.pbf 2>/dev/null || true)"
+          [ -n "$osm" ] || osm="$(osmium fileinfo -e -g data.timestamp.last japan.osm.pbf)"
+          echo "OpenStreetMap data up to $osm"
           node scripts/shops/build.mjs convert places.geojsonseq out/shops-japan.json \
-            --osm "$(osmium fileinfo -e -g data.timestamp.last japan.osm.pbf)" \
+            --osm "$osm" \
             --min seven=8000 --min familymart=6000 --min lawson=5000 --min michi_no_eki=200 \
             | tee -a "$GITHUB_STEP_SUMMARY"
 

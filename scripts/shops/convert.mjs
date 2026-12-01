@@ -44,6 +44,12 @@ export function osmId(featureId) {
   return number % 2 === 0 ? `w${number / 2}` : `r${(number - 1) / 2}`;
 }
 
+// "道の駅 ちちぶ", "道の駅ちちぶ" and "道の駅「ちちぶ」" name the same place.
+const nameKey = (name) => name.normalize('NFKC').replace(/[\s:・「」『』()]/g, '');
+
+/** Roughly how far apart two [lon, lat] points are, in metres. Good enough at these distances. */
+const metres = (a, b) => Math.hypot((a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 180), a[1] - b[1]) * 111195;
+
 const cleanName = (tags) => String(tags.name ?? tags['name:ja'] ?? tags['name:en'] ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
 
 /**
@@ -59,8 +65,12 @@ export function shopsFile(features, { generated = new Date().toISOString(), osm 
   const brands = SHOP_BRANDS.map((brand) => brand.id);
   const counts = {};
   const seen = new Set();
-  // A michi-no-eki is often mapped twice, as a point and as its grounds.
-  const namedOnce = new Set();
+  // A michi-no-eki is often mapped twice or more: as a point, as its grounds,
+  // as its car park, each spelled a little differently. For a kind with
+  // `merge`, two close together, or with the same name nearby, are taken as
+  // one. The same name far apart is two places (there is a 道の駅なんごう in
+  // Aomori and another in Miyazaki).
+  const merged = [];
   const places = [];
 
   for (const feature of features) {
@@ -76,10 +86,12 @@ export function shopsFile(features, { generated = new Date().toISOString(), osm 
     seen.add(id);
 
     const name = cleanName(tags);
-    if (!category.brands && name) {
-      const key = `${category.id}\n${name}`;
-      if (namedOnce.has(key)) continue;
-      namedOnce.add(key);
+    if (category.merge) {
+      const key = nameKey(name);
+      const near = (other) =>
+        other.category === category.id && metres(other.centre, centre) < (key && other.key === key ? category.merge.sameName : category.merge.within);
+      if (merged.some(near)) continue;
+      merged.push({ category: category.id, key, centre });
     }
     const brand = category.brands ? shopBrand(tags) : null;
     const hours = typeof tags.opening_hours === 'string' ? tags.opening_hours.trim().slice(0, 80) : '';
