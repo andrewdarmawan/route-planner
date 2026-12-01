@@ -86,6 +86,12 @@ export function installFakeBrowser({ sessionQuotaBytes } = {}) {
         tabs.push(created);
         return created;
       },
+      async get(id) {
+        await turn();
+        const tab = tabs.find((t) => t.id === id);
+        if (!tab) throw new Error(`No tab with id ${id}`);
+        return copy(tab);
+      },
       async update(id, changes) {
         await turn();
         const tab = tabs.find((t) => t.id === id);

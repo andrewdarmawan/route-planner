@@ -247,6 +247,12 @@ try {
     const url = new URL(await link.getAttribute('href'));
     assert.equal(`${url.origin}${url.pathname}`, 'https://www.google.com/maps/@');
     assert.equal(url.searchParams.get('map_action'), 'pano');
+    // And Google Maps itself, at the same spot and zoom.
+    const mapUrl = new URL(await page.locator('.spot-popup a.google-maps').getAttribute('href'));
+    assert.equal(`${mapUrl.origin}${mapUrl.pathname}`, 'https://www.google.com/maps/@');
+    assert.equal(mapUrl.searchParams.get('map_action'), 'map');
+    assert.equal(mapUrl.searchParams.get('center'), url.searchParams.get('viewpoint'));
+    assert.match(mapUrl.searchParams.get('zoom'), /^1[0-4]$/);
     await page.close();
   });
 
@@ -390,6 +396,114 @@ try {
     await strava.close();
     await page.close();
     await context.unroute('https://www.strava.com/**');
+  });
+
+  await step('"Google Maps here" on a Strava map page opens Google Maps at the same place, in one tab', async () => {
+    // Stand-ins at Strava's and Google's addresses: the extension's own
+    // script runs on the first as it would on the real page, and nothing is
+    // sent to the second.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    const html = (title) => ({ status: 200, contentType: 'text/html', body: `<!doctype html><title>${title}</title><div id="map"></div>` });
+    await context.route('https://www.strava.com/**', (route) =>
+      /\/tiles\//.test(route.request().url()) ? route.fulfill({ status: 200, contentType: 'image/png', body: png }) : route.fulfill(html('Map stand-in')),
+    );
+    await context.route('https://www.google.com/**', (route) => route.fulfill(html('Google Maps stand-in')));
+    await context.route('https://shop.example/**', (route) => route.fulfill(html('A shop')));
+    const viewer = await openViewer();
+    const strava = await context.newPage();
+    // Strava's main Maps page: no slash after "maps".
+    await strava.goto('https://www.strava.com/maps?sport=Ride#12.4/35.9917/139.0855');
+    // Playwright looks inside the button's shadow root, which keeps Strava's styles off it.
+    const button = strava.locator('[data-route-planner="google-maps"] button');
+    await button.waitFor({ timeout: 10000 });
+    assert.equal(await button.textContent(), 'Google Maps here');
+    // Bottom right, clear of Strava's controls on the left.
+    const box = await button.boundingBox();
+    const size = strava.viewportSize();
+    assert.ok(box.x > size.width / 2 && box.y > size.height / 2, `the button is at ${box.x}, ${box.y}`);
+
+    // Where the map does not fill the window, as in the route builder with
+    // the route's numbers under it, the button keeps to the map's corner.
+    await strava.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.style.cssText = 'position: fixed; left: 0; top: 0; width: 900px; height: 500px;';
+      document.body.append(canvas);
+    });
+    await until(async () => {
+      const b = await button.boundingBox();
+      return b.x + b.width <= 900 && b.y + b.height <= 500 && b.x + b.width > 850 && b.y + b.height > 430;
+    }, 'the button did not move into the corner of the map', 5000);
+
+    // GL zoom 12.4 is Google's 13.4.
+    const google = await newTabAfter(() => button.click());
+    await google.waitForURL('https://www.google.com/maps/@?api=1&map_action=map&center=35.991700%2C139.085500&zoom=13', { timeout: 10000 });
+
+    // Strava moves to the route builder without loading a page, and the map
+    // moves; the same tab follows, even after the service worker has slept.
+    await stopWorker(viewer);
+    await strava.bringToFront();
+    await strava.evaluate(() => {
+      history.pushState(null, '', '/maps/create?sport=Ride');
+      location.hash = '#14/35.1000/139.2000';
+    });
+    assert.equal(await button.isVisible(), true);
+    await noNewTabAfter(() => button.click(), 1500);
+    await google.waitForURL('https://www.google.com/maps/@?api=1&map_action=map&center=35.100000%2C139.200000&zoom=15', { timeout: 10000 });
+
+    // When Strava moves on to a page that is not a map, the button goes, and comes back with the map.
+    await strava.evaluate(() => history.pushState(null, '', '/dashboard'));
+    await button.waitFor({ state: 'hidden', timeout: 5000 });
+    await strava.evaluate(() => history.pushState(null, '', '/maps/create#14/35.1000/139.2000'));
+    await button.waitFor({ state: 'visible', timeout: 5000 });
+
+    // The Google Maps tab goes on to a shop's own site. That page is left
+    // alone: the next click opens a new tab, and that one is moved from then on.
+    await google.goto('https://shop.example/opening-hours');
+    await strava.bringToFront();
+    const second = await newTabAfter(() => button.click());
+    await second.waitForURL(/center=35\.100000%2C139\.200000/, { timeout: 10000 });
+    assert.equal(google.url(), 'https://shop.example/opening-hours');
+    await google.close();
+
+    // With the Google Maps tab closed, the next click opens a new one.
+    await second.close();
+    await strava.bringToFront();
+    const third = await newTabAfter(() => button.click());
+    await third.waitForURL(/center=35\.100000%2C139\.200000/, { timeout: 10000 });
+
+    // No position in the address and no tiles yet: nothing to go on, so it says so and opens nothing.
+    await strava.bringToFront();
+    await strava.goto('https://www.strava.com/maps/create');
+    await button.waitFor({ timeout: 10000 });
+    await noNewTabAfter(() => button.click(), 1500);
+    const problem = strava.locator('[data-route-planner="google-maps"] p');
+    await problem.waitFor({ state: 'visible', timeout: 5000 });
+    assert.match(await problem.textContent(), /could not tell where this map is looking/);
+    assert.match(third.url(), /center=35\.100000%2C139\.200000/);
+
+    // Then the map loads picture tiles, and their addresses say where it is.
+    await strava.evaluate(async () => {
+      const loads = [];
+      for (const x of [3630, 3631, 3632]) {
+        for (const y of [1607, 1608]) {
+          const img = new Image();
+          loads.push(new Promise((resolve) => (img.onload = img.onerror = resolve)));
+          img.src = `https://www.strava.com/tiles/ride/12/${x}/${y}.png?token=secret`;
+        }
+      }
+      await Promise.all(loads);
+    });
+    await sleep(500);
+    await noNewTabAfter(() => button.click(), 1500);
+    await third.waitForURL('https://www.google.com/maps/@?api=1&map_action=map&center=36.031300%2C139.174805&zoom=12', { timeout: 10000 });
+    assert.equal(await problem.isVisible(), false);
+
+    await third.close();
+    await strava.close();
+    await viewer.close();
+    await context.unroute('https://www.strava.com/**');
+    await context.unroute('https://www.google.com/**');
+    await context.unroute('https://shop.example/**');
   });
 
   await step('turning automatic opening off stops new tabs', async () => {

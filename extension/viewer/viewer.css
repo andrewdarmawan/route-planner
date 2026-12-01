@@ -580,18 +580,24 @@ button.primary {
   border-bottom: 1px solid rgba(27, 31, 35, 0.14);
 }
 
-.spot-popup .street-view {
+.spot-popup .out-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.spot-popup .out-links a {
   color: #1c6fd4;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
 }
 
-.spot-popup .street-view::after {
+.spot-popup .out-links a::after {
   content: ' \2197';
 }
 
-.spot-popup .street-view:hover {
+.spot-popup .out-links a:hover {
   text-decoration: underline;
 }
 

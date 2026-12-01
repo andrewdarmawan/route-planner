@@ -265,6 +265,18 @@ try {
         assert.equal(url.searchParams.get('api'), '1');
         assert.equal(url.searchParams.get('map_action'), 'pano');
         const [lat, lon] = url.searchParams.get('viewpoint').split(',').map(Number);
+
+        // Under it, a link to Google Maps itself: same spot, same zoom.
+        const mapLink = await driver.findElement(By.css('.spot-popup a.google-maps'));
+        assert.equal(await mapLink.getText(), 'Google Maps here');
+        assert.equal(await mapLink.getAttribute('target'), '_blank');
+        const mapUrl = new URL(await mapLink.getAttribute('href'));
+        assert.equal(`${mapUrl.origin}${mapUrl.pathname}`, 'https://www.google.com/maps/@');
+        assert.equal(mapUrl.searchParams.get('api'), '1');
+        assert.equal(mapUrl.searchParams.get('map_action'), 'map');
+        assert.equal(mapUrl.searchParams.get('center'), url.searchParams.get('viewpoint'));
+        // The whole 37 km loop is on screen, which is Google's zoom 11 or so.
+        assert.match(mapUrl.searchParams.get('zoom'), /^1[0-4]$/);
         return { lat, lon, heading: url.searchParams.get('heading') };
       };
 

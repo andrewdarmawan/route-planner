@@ -9,6 +9,7 @@ import * as maplibregl from '../vendor/maplibre/maplibre-gl.mjs';
 import { $, element, setting, showLegendSection } from './dom.js';
 import { initRain } from './rain-layer.js';
 import { initShops, shopPopupContent } from './shops-layer.js';
+import { googleMapsUrl, googleZoom } from '../lib/google-maps.js';
 import { streetViewUrl } from './streetview.js';
 import {
   TRAFFIC_CLASSES,
@@ -88,16 +89,22 @@ function roadPopupContent(road) {
 /** How long a click waits before it counts as a single click. */
 const DOUBLE_CLICK_MS = 250;
 
-function streetViewLink(lngLat, heading) {
-  const url = streetViewUrl({ lat: lngLat.lat, lon: lngLat.lng, heading });
+function outLink(className, text, url) {
   if (!url) return null;
-  const link = element('a', 'street-view', 'Street View here');
+  const link = element('a', className, text);
   link.href = url;
   link.target = '_blank';
   link.rel = 'noopener';
   link.title = 'Opens Google Maps in a new tab';
   return link;
 }
+
+const streetViewLink = (lngLat, heading) =>
+  outLink('street-view', 'Street View here', streetViewUrl({ lat: lngLat.lat, lon: lngLat.lng, heading }));
+
+/** Google Maps centred on the spot, at the zoom this map is at. */
+const googleMapsLink = (lngLat, zoom) =>
+  outLink('google-maps', 'Google Maps here', googleMapsUrl({ lat: lngLat.lat, lon: lngLat.lng, zoom: googleZoom(zoom) }));
 
 // ------------------------------------------------------------------ wiring
 
@@ -174,8 +181,11 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
       const box = element('div', 'spot-popup');
       if (shop) box.append(shopPopupContent(shop));
       if (feature) box.append(roadPopupContent(describeRoad(feature.properties)));
-      const link = streetViewLink(lngLat, heading);
-      if (link) box.append(link);
+      const links = element('div', 'out-links');
+      for (const link of [streetViewLink(lngLat, heading), googleMapsLink(lngLat, map.getZoom())]) {
+        if (link) links.append(link);
+      }
+      if (links.childElementCount) box.append(links);
       if (!box.childElementCount) return;
       popup?.remove();
       popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' }).setLngLat(lngLat).setDOMContent(box).addTo(map);

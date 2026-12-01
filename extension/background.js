@@ -21,6 +21,7 @@ import { answerMessages } from './lib/messages.js';
 import { identifyToOsm } from './lib/osm-identity.js';
 import { describeRoute, saveRoute, sweepRoutes } from './lib/routes.js';
 import { baseName, ext, getAutoOpen, MAX_GPX_BYTES } from './lib/store.js';
+import { listenForGoogleMaps } from './lib/google-maps-tab.js';
 import { listenForStravaHandoffs } from './lib/strava.js';
 import { decodeGpxBytes, endsLikeGpx, looksLikeGpx } from './viewer/gpx.js';
 
@@ -162,6 +163,9 @@ ext.action.onClicked.addListener(() => {
 
 // "Open in Strava" in the viewer (see lib/strava.js).
 listenForStravaHandoffs({ fromOwnPage });
+
+// "Google Maps here" on Strava's map pages (see lib/google-maps-tab.js).
+listenForGoogleMaps();
 
 // Clear out saved routes that no list entry points at any more.
 sweepRoutes().catch((error) => console.error('Could not tidy saved routes', error));
