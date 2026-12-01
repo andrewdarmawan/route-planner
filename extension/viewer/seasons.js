@@ -22,6 +22,8 @@
 // To add a kind of tree: add an entry to SEASON_KINDS, teach
 // scripts/seasons/jma.mjs where its dates are published, and rebuild.
 
+import { OSM_ATTRIBUTION } from './credits.js';
+
 export const SEASONS_SPOTS_URL = 'https://raw.githubusercontent.com/andrewdarmawan/route-planner/data/seasons-spots-japan.json';
 export const SEASONS_DATES_URL = 'https://raw.githubusercontent.com/andrewdarmawan/route-planner/data/seasons-dates-japan.json';
 
@@ -34,7 +36,7 @@ export const SEASONS_FORMAT = 1;
 // spots are read from the Geospatial Information Authority's elevation
 // tiles, which ask for the same.
 export const SEASONS_ATTRIBUTION =
-  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> | ' +
+  `${OSM_ATTRIBUTION} | ` +
   '<a href="https://www.data.jma.go.jp/sakura/data/index.html" target="_blank" rel="noopener">出典：気象庁ホームページ「生物季節観測の情報」を加工して表示</a> | ' +
   '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">標高：国土地理院 標高タイルを加工して作成</a>';
 
@@ -49,22 +51,42 @@ const text = (tags, keys) =>
     .join('\n');
 
 const TAXON_KEYS = ['species', 'genus', 'taxon', 'species:ja', 'genus:ja', 'taxon:ja', 'species:en', 'genus:en', 'taxon:en'];
-const NAME_KEYS = ['name', 'name:ja', 'name:en'];
+// The English name is only read where there is no Japanese one: romanised
+// names hold district and town names the rules below cannot see
+// ("Sakuragaoka Park", "Sakura Castle Ruins Park" for 佐倉城址公園).
+const namesOf = (tags) => text(tags, ['name', 'name:ja']) || text(tags, ['name:en']);
 
 // Plums, peaches and apricots share a genus with cherries in many tags.
-const NOT_CHERRY = /ウメ|梅|mume|モモ|桃|persica|スモモ|李|salicina|アンズ|杏|armeniaca|plum|peach|apricot/i;
+// Moss phlox (芝桜), cosmos (秋桜) and primroses (桜草) only share the word.
+const NOT_CHERRY =
+  /ウメ|梅|mume|モモ|桃|persica|スモモ|李|salicina|アンズ|杏|armeniaca|plum|peach|apricot|芝桜|芝ざくら|芝さくら|シバザクラ|シバ桜|秋桜|桜草|サクラソウ|サクライソウ/i;
 const CHERRY =
   /cerasus|サクラ|ザクラ|さくら|ざくら|桜|ソメイヨシノ|染井吉野|cherry blossom|sakura|(?:flowering|japanese|yoshino|weeping) cherry|prunus\s*(?:×|x)?\s*(?:yedoensis|serrulata|jamasakura|sargentii|lannesiana|itosakura|subhirtella|campanulata|speciosa|incisa|pendula|verecunda|spachiana|nipponica|kanzakura)/i;
 const GINKGO = /ginkgo|イチョウ|いちょう|銀杏|公孫樹/i;
 const MAPLE = /\bacer\b|カエデ|かえで|楓|モミジ|もみじ|maple/i;
+// The London plane (モミジバスズカケノキ, Platanus × acerifolia) and the
+// sweetgum (モミジバフウ, Liquidambar) are named for their maple-like leaves.
+const NOT_MAPLE = /モミジバ|platanus|liquidambar|プラタナス|スズカケ|フウ属/i;
+// Where a Latin genus is mapped it wins over the other tags (a Carpinus
+// mapped with genus:ja=サクラ属 is not a cherry).
+const LATIN_GENUS = { sakura: /^(?:prunus|cerasus)\b/i, ginkgo: /^ginkgo\b/i, maple: /^acer\b/i };
+const otherGenus = (tags, kindId) => {
+  const genus = typeof tags.genus === 'string' ? tags.genus.trim() : '';
+  return /^[A-Z][a-z]+$/.test(genus) && !LATIN_GENUS[kindId].test(genus) && !/maple|ginkgo|cherry|sakura/i.test(genus);
+};
+// A name as written, and without the spaces some Japanese names are mapped
+// with ("平和 さくら 公園").
+const placeForms = (name) => [name, name.replace(/[ \u3000]+/g, '')];
+// 櫻 is the old way of writing 桜 (吉野山之櫻).
+const newStyle = (name) => name.replace(/櫻/g, '桜');
 
 // Names of parks and sights that say what they are known for. Names of
 // districts that only happen to hold the word (桜ヶ丘, 桜島, もみじ台) are
 // taken out first.
 const PLACE_NOISE =
-  /桜島|sakurajima|桜[ヶケがガ]丘|桜台|桜町|桜木|桜井|桜川|桜田|桜新町|桜上水|桜橋|桜通|桜[小中]学|さくら(?:保育|幼稚|こども|クリニック|薬局|病院)|紅葉[ヶケがガ]丘|紅葉台|紅葉町|もみじ[ヶケがガ]丘|もみじ台|もみじ野/gi;
+  /芝桜|芝ざくら|芝さくら|シバザクラ|シバ桜|秋桜|桜草|花見川|花見小路|花見寺|花見堂|花見山遺跡|モミジバフウ|桜島|sakurajima|桜[ヶケがガ]丘|桜台|桜町|桜木|桜井|桜川|桜田|桜新町|桜上水|桜橋|桜通|桜[小中]学|さくら(?:保育|幼稚|こども|クリニック|薬局|病院)|紅葉[ヶケがガ]丘|紅葉台|紅葉町|もみじ[ヶケがガ]丘|もみじ台|もみじ野/gi;
 const CHERRY_PLACE =
-  /桜並木|桜堤|千本桜|桜[のノ]|桜回廊|桜峠|桜まつり|桜公園|桜園|桜苑|桜林|桜広場|さくら(?:並木|堤|の|公園|広場|通り|ロード|回廊|名所|まつり)|サクラ(?:並木|ロード|の)|一本桜|[しシ]だれ桜|枝垂れ?桜|夜桜|花見|山桜|八重桜|河津桜|ソメイヨシノ|cherry blossom|sakura/i;
+  /桜並木|桜堤|千本桜|桜[のノ之]|桜回廊|桜峠|桜まつり|桜公園|桜園|桜苑|桜林|桜広場|さくら(?:並木|堤|の|公園|広場|通り|ロード|回廊|名所|まつり)|サクラ(?:並木|ロード|の|公園)|一本桜|[しシ]だれ桜|枝垂れ?桜|夜桜|花見|山桜|八重桜|河津桜|ソメイヨシノ|[^芝秋]桜$|cherry blossom|\bsakura\b/im;
 const GINKGO_PLACE = /(?:いちょう|イチョウ|銀杏)(?:並木|通り|ロード|の|公園)|大(?:いちょう|イチョウ|銀杏)|ginkgo/i;
 const MAPLE_PLACE = /紅葉|もみじ|モミジ|楓|カエデ|黄葉|maple|autumn (?:leaves|colou?rs?)/i;
 
@@ -87,10 +109,10 @@ export const SEASON_KINDS = [
     trees: 'cherry trees',
     tree: (tags) => {
       const taxon = text(tags, TAXON_KEYS);
-      return CHERRY.test(taxon) && !NOT_CHERRY.test(taxon);
+      return CHERRY.test(taxon) && !NOT_CHERRY.test(taxon) && !otherGenus(tags, 'sakura');
     },
-    named: (name) => /桜|ザクラ|さくら|サクラ|cherry/i.test(name) && !NOT_CHERRY.test(name),
-    place: (name) => CHERRY_PLACE.test(name.replace(PLACE_NOISE, '')),
+    named: (name) => /桜|ザクラ|さくら|サクラ|cherry/i.test(newStyle(name)) && !NOT_CHERRY.test(newStyle(name)),
+    place: (name) => placeForms(newStyle(name)).some((form) => CHERRY_PLACE.test(form.replace(PLACE_NOISE, ''))),
     perHundredMetres: 2.5,
     color: '#d6336c',
     events: ['Blooms', 'Full bloom'],
@@ -99,7 +121,7 @@ export const SEASON_KINDS = [
     id: 'ginkgo',
     label: 'Ginkgo',
     trees: 'ginkgo trees',
-    tree: (tags) => GINKGO.test(text(tags, TAXON_KEYS)),
+    tree: (tags) => GINKGO.test(text(tags, TAXON_KEYS)) && !otherGenus(tags, 'ginkgo'),
     named: (name) => GINKGO.test(name),
     place: (name) => GINKGO_PLACE.test(name),
     perHundredMetres: -2.5,
@@ -110,9 +132,12 @@ export const SEASON_KINDS = [
     id: 'maple',
     label: 'Maple',
     trees: 'maple trees',
-    tree: (tags) => MAPLE.test(text(tags, TAXON_KEYS)),
-    named: (name) => /もみじ|モミジ|紅葉|楓|カエデ|maple/i.test(name),
-    place: (name) => MAPLE_PLACE.test(name.replace(PLACE_NOISE, '')),
+    tree: (tags) => {
+      const taxon = text(tags, TAXON_KEYS);
+      return MAPLE.test(taxon) && !NOT_MAPLE.test(taxon) && !otherGenus(tags, 'maple');
+    },
+    named: (name) => /もみじ|モミジ|紅葉|楓|カエデ|maple/i.test(name) && !NOT_MAPLE.test(name),
+    place: (name) => placeForms(name).some((form) => MAPLE_PLACE.test(form.replace(PLACE_NOISE, ''))),
     perHundredMetres: -2.5,
     color: '#c92a2a',
     events: ['Turns red', 'Leaves fall'],
@@ -149,7 +174,7 @@ export const spotName = (tags) =>
  */
 export function seasonSpot(tags) {
   const t = tags ?? {};
-  const names = text(t, NAME_KEYS);
+  const names = namesOf(t);
   const isTree = t.natural === 'tree';
   const isRow = t.natural === 'tree_row';
   if (isTree || isRow) {
@@ -629,20 +654,19 @@ export function describeSpot(spot, dates, time) {
   let basis = null;
   if (estimate && on) {
     lines.push(`${kind.events[0]} about ${aboutDay(on.first)}`, `${kind.events[1]} about ${aboutDay(on.second)}`);
-    const parts = [`Worked out from ${estimate.near.name}, ${estimate.near.km} km away`];
+    const days = (count) => `${Math.abs(count)} day${Math.abs(count) === 1 ? '' : 's'}`;
+    let from = `Worked out from ${estimate.near.name}, ${estimate.near.km} km away`;
     if (estimate.heightDays !== 0) {
-      parts.push(`moved ${Math.abs(estimate.heightDays)} day${Math.abs(estimate.heightDays) === 1 ? '' : 's'} ${estimate.heightDays > 0 ? 'later' : 'earlier'} for the height (${Math.round(spot.height)} m)`);
+      from += `, moved ${days(estimate.heightDays)} ${estimate.heightDays > 0 ? 'later' : 'earlier'} for the height (${Math.round(spot.height)} m)`;
     }
-    if (on.thisSeason) {
-      parts.push(
-        estimate.late === 0
-          ? 'this season is on time there'
-          : `this season is running ${Math.abs(estimate.late)} day${Math.abs(estimate.late) === 1 ? '' : 's'} ${estimate.late > 0 ? 'late' : 'early'} there`,
-      );
-    } else {
-      parts.push('these are the usual dates');
-    }
-    basis = `${parts.join(', ')}.`;
+    // How late the season is comes from every city used, not only the
+    // nearest, and only from those that have reported so far.
+    const season = !on.thisSeason
+      ? 'These are the usual dates.'
+      : estimate.late === 0
+        ? 'The cities nearby that have reported are on time this season.'
+        : `The cities nearby that have reported are running ${days(estimate.late)} ${estimate.late > 0 ? 'late' : 'early'} this season.`;
+    basis = `${from}. ${season}`;
   }
   return {
     title,

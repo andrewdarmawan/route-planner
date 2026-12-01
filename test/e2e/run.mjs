@@ -656,7 +656,7 @@ try {
         assert.match(text, /Cherry blossom/);
         assert.match(text, /Full bloom on 2 Apr/);
         assert.match(text, /Blooms about 2\d Mar/);
-        assert.match(text, /Worked out from 熊谷, 3\d km away, this season is running 3 days early there\./);
+        assert.match(text, /Worked out from 熊谷, 3\d km away\. The cities nearby that have reported are running 3 days early this season\./);
         assert.match(text, /A single tree with a name of its own/);
         assert.equal(await popup.findElement(By.css('a')).getAttribute('href'), 'https://www.openstreetmap.org/node/201');
         // Street View and Google Maps are still offered for the same spot.

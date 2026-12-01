@@ -26,6 +26,8 @@ import {
   stageColor,
   stageLabel,
 } from '../../extension/viewer/seasons.js';
+import { OSM_ATTRIBUTION } from '../../extension/viewer/credits.js';
+import { SHOPS_ATTRIBUTION } from '../../extension/viewer/shops.js';
 import { DEM_CHECKS, decodePng, demHeight, heightsOf, tileAt } from '../../scripts/seasons/elevation.mjs';
 import { datesFile, decodePage, monthDay, parseAutumn, parseSakura, plainText, tableRows } from '../../scripts/seasons/jma.mjs';
 import { FEWEST_TREES, pointsAlong, spotsFile } from '../../scripts/seasons/spots.mjs';
@@ -95,9 +97,39 @@ test('parks and sights are taken by what their name says, not by a district that
   assert.equal(spot(null), null);
 });
 
+test('romanised district names, other plants named for cherries, and trees named for maple leaves are left out', () => {
+  const kind = (tags) => seasonSpot(tags)?.kind ?? null;
+  // An English name is only read where there is no Japanese one.
+  assert.equal(kind({ leisure: 'park', name: '佐倉城址公園', 'name:en': 'Sakura Castle Ruins Park' }), null);
+  assert.equal(kind({ leisure: 'park', name: '桜田公園', 'name:en': 'Sakurada Park' }), null);
+  assert.equal(kind({ tourism: 'attraction', name: '二見ヶ浦 夫婦岩', 'name:en': 'Sakurai Futamigaura' }), null);
+  assert.equal(kind({ tourism: 'attraction', 'name:en': 'Cherry blossoms' }), 'sakura');
+  // Moss phlox, cosmos and a river.
+  assert.equal(kind({ leisure: 'park', name: 'みさと芝桜公園' }), null);
+  assert.equal(kind({ tourism: 'attraction', name: '富士芝桜まつり' }), null);
+  assert.equal(kind({ leisure: 'park', name: '寺山秋桜公園' }), null);
+  assert.equal(kind({ leisure: 'park', name: '花見川緑地' }), null);
+  assert.equal(kind({ leisure: 'park', name: '花見川千本桜緑地' }), 'sakura');
+  // A famous tree mapped as a sight, and the old way of writing 桜.
+  assert.equal(kind({ tourism: 'attraction', name: '三春の滝桜' }), 'sakura');
+  assert.equal(kind({ tourism: 'attraction', name: '吉野山之櫻' }), 'sakura');
+  // A name mapped with spaces in it, or with a second name after it.
+  assert.equal(kind({ leisure: 'park', name: '平和 さくら 公園' }), 'sakura');
+  assert.equal(kind({ tourism: 'attraction', name: '石割桜', 'name:ja': '盛岡の石割桜（いしわりざくら）' }), 'sakura');
+  assert.equal(kind({ natural: 'tree', genus: 'Cherry', 'species:ja': 'ソメイヨシノ' }), 'sakura');
+  // The London plane and the sweetgum are not maples, and a Latin genus wins.
+  assert.equal(kind({ natural: 'tree', genus: 'Platanus', 'taxon:ja': 'モミジバスズカケノキ' }), null);
+  assert.equal(kind({ natural: 'tree', species: 'Liquidambar styraciflua', 'species:ja': 'モミジバフウ' }), null);
+  assert.equal(kind({ natural: 'tree', genus: 'Carpinus', 'genus:ja': 'サクラ属' }), null);
+  assert.equal(kind({ natural: 'tree', genus: 'Acer', 'species:ja': 'イロハモミジ' }), 'maple');
+});
+
 test('the filter for the extract covers everything the rules look at, and no woods', () => {
   assert.deepEqual(SEASONS_OSMIUM, ['n/natural=tree', 'w/natural=tree_row', 'nwr/leisure=park,garden', 'nwr/tourism=attraction,viewpoint']);
-  assert.match(SEASONS_ATTRIBUTION, /OpenStreetMap contributors/);
+  assert.match(SEASONS_ATTRIBUTION, /OpenStreetMap<\/a> contributors/);
+  // The same text as the base map and the shops layer, so the map shows it once.
+  assert.ok(SEASONS_ATTRIBUTION.startsWith(OSM_ATTRIBUTION));
+  assert.equal(SHOPS_ATTRIBUTION, OSM_ATTRIBUTION);
   assert.match(SEASONS_ATTRIBUTION, /出典：気象庁ホームページ/);
   assert.match(SEASONS_ATTRIBUTION, /国土地理院/);
 });
@@ -674,14 +706,14 @@ test('a spot is described for its popup, with what the dates rest on', () => {
   assert.equal(trees.stage, 'partial');
   assert.equal(trees.stageLabel, 'Blooming');
   assert.deepEqual(trees.lines, ['Blooms about 29 Mar', 'Full bloom about 5 Apr']);
-  assert.equal(trees.basis, 'Worked out from 東京, 0 km away, moved 10 days later for the height (425 m), this season is running 5 days early there.');
+  assert.equal(trees.basis, 'Worked out from 東京, 0 km away, moved 10 days later for the height (425 m). The cities nearby that have reported are running 5 days early this season.');
   assert.equal(trees.how, '12 mapped here with their species');
 
   const named = describeSpot({ lon, lat, height: null, kind: 'sakura', source: 'tree', trees: 1, name: '三春滝桜', osm: 'n1' }, dates, parseDay('2028-03-25'));
   assert.equal(named.title, '三春滝桜');
   assert.equal(named.kind, 'Cherry blossom');
   assert.deepEqual(named.lines, ['Blooms about 24 Mar', 'Full bloom about 31 Mar']);
-  assert.equal(named.basis, 'Worked out from 東京, 0 km away, these are the usual dates.');
+  assert.equal(named.basis, 'Worked out from 東京, 0 km away. These are the usual dates.');
 
   const place = describeSpot({ lon, lat, height: 30, kind: 'maple', source: 'place', trees: 0, name: '紅葉谷', osm: 'w9' }, { year: 2026, stations: [] }, parseDay('2026-11-28'));
   assert.equal(place.stage, 'off');

@@ -89,6 +89,8 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
   const datesUrl = setting.get('seasons-dates-url') || SEASONS_DATES_URL;
 
   dayInput.value = todayInJapan();
+  /** The day "today" was when last looked at. */
+  let today = dayInput.value;
   /** The day shown, as a time. An emptied date box means today. */
   const day = () => parseDay(dayInput.value) ?? parseDay(todayInJapan());
 
@@ -244,6 +246,17 @@ export function initSeasons(mapReady, { toast, onChange = () => {} }) {
     showDay();
   });
   todayButton.disabled = true;
+
+  // A viewer left open past midnight in Japan: a day box still on what was
+  // today moves on with it, and "Today" is offered again otherwise.
+  setInterval(() => {
+    const now = todayInJapan();
+    if (now === today) return;
+    const followed = dayInput.value === today;
+    today = now;
+    if (followed) dayInput.value = now;
+    showDay();
+  }, 60000);
 
   toggle.addEventListener('change', apply);
   toggle.checked = setting.get('seasons') === 'on';

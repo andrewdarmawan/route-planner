@@ -390,6 +390,12 @@ try {
       // The credits show while the layer does, and go with it.
       const credit = () => page.locator('.maplibregl-ctrl-attrib').innerText();
       assert.match(await credit(), /出典：気象庁ホームページ[\s\S]*国土地理院 標高タイル/);
+      // On the OpenStreetMap base map its credit is shown once, not once for the map and once for the layer.
+      await page.selectOption('#basemap', 'osm');
+      await until(async () => /OpenStreetMap contributors/.test(await credit()), 'the OpenStreetMap credit never showed');
+      await sleep(500);
+      assert.equal((await credit()).match(/OpenStreetMap contributors/g).length, 1, await credit());
+      await page.selectOption('#basemap', 'gsi-pale');
       await page.click('#seasons-toggle');
       await page.waitForSelector('body[data-seasons="off"]', { timeout: 5000 });
       await until(async () => !/気象庁/.test(await credit()), 'the credit stayed after the layer was switched off');

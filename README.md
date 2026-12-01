@@ -117,7 +117,7 @@ Click a dot for the estimated dates (first flowers and full bloom, or leaves tur
 
 - Trees and rows of trees mapped with their species. A single tree on a street corner is not somewhere to ride to, so they are counted in squares of about 250 m, and a square with five or more becomes one spot.
 - Single trees with a name of their own, such as 三春滝桜.
-- Parks, gardens, sights and viewpoints whose name says what they are known for (千本桜公園, 紅葉谷). The trees there are not mapped, so the popup says the place is only "named for" them. Names of districts that merely hold the word (桜ヶ丘, 桜島, もみじ台) are left out.
+- Parks, gardens, sights and viewpoints whose name says what they are known for (千本桜公園, 紅葉谷, 三春の滝桜). The trees there are not mapped, so the popup says the place is only "named for" them. Left out: names of districts that merely hold the word (桜ヶ丘, 桜島, もみじ台), other plants named after cherries (芝桜, moss phlox; 秋桜, cosmos; 桜草, primrose), and trees named for their maple-like leaves (モミジバフウ, the sweetgum; モミジバスズカケノキ, the London plane). The Japanese name decides: an English name is only read where there is no Japanese one, because romanised names hide the district names (Sakuragaoka Park).
 
 **Where the dates come from.** The [Japan Meteorological Agency](https://www.data.jma.go.jp/sakura/data/index.html) watches one sample tree in each of 58 cities and publishes, for cherry blossom, maple and ginkgo, the usual date (the 1991 to 2020 average) and this season's date once it has happened. For a spot, the viewer takes the nearest three cities within 200 km, nearer ones counting for more, and moves the date for the difference in height between the city and the spot: 2.5 days later for each 100 m up for blossom, 2.5 days earlier for autumn colour. If the cities nearby were early or late this season, the spot is moved by as much. The spot's height is read from the [elevation tiles](https://maps.gsi.go.jp/development/demtile.html) of the Geospatial Information Authority of Japan when the spots file is built.
 
@@ -125,8 +125,8 @@ What to keep in mind:
 
 - **The dates are a rule of thumb.** Expect several days either way, more in the mountains and far from any of the 58 cities. A valley, a north slope, the species of cherry and the weather of the last fortnight all move the real date. The popup says "about" for that reason.
 - **Out of season, and for years ahead, the dates are the usual ones.** This season's observations move this season only, and only once the cities nearby have reported.
-- **OpenStreetMap knows a small share of the trees.** Where nobody has mapped the species, or the park's name does not give it away, there is no dot. No dot does not mean no blossom. On 1 December 2026 the build found 2,733 spots in all of Japan: 2,105 for cherry (1,180 groups of mapped trees, 289 named trees, 636 named places), 427 for ginkgo and 201 for maple. Autumn colour is the thinnest: few maples are mapped by species.
-- **A park named for its cherry trees may have three of them.** The name is all the layer has to go on there.
+- **OpenStreetMap knows a small share of the trees.** Where nobody has mapped the species, or the park's name does not give it away, there is no dot. No dot does not mean no blossom. On 1 December 2026 the build found about 2,700 spots in all of Japan: about 2,050 for cherry (more than half of them groups of mapped trees, the rest named trees and named places), 430 for ginkgo and 190 for maple. Autumn colour is the thinnest: few maples are mapped by species.
+- **A park named for its cherry trees may have three of them.** The name is all the layer has to go on there. The name rules were tuned on the real list once, on 1 December 2026; some wrong places will still be in and some right ones out.
 - **Okinawa and Amami, and the north and east of Hokkaido, have their own cherries** (ひかんざくら, which opens in January, and えぞやまざくら). Spots there take their dates only from cities that watch the same tree. In Okinawa the dates are not moved for height, because that cherry opens in the hills first.
 - **The spots are up to a month old and the dates up to a day old.** Two jobs in this repository rebuild them (see [Development](#development)). Until both have run once on the main branch, the layer says "Not available".
 
@@ -264,6 +264,7 @@ extension/
   viewer/shops-layer.js  the shops switch, legend and badges on the map
   viewer/seasons.js      the seasons layer: which trees count, dates for a spot, how a spot looks on a day
   viewer/seasons-layer.js the seasons switch, day picker and dots on the map
+  viewer/credits.js      the OpenStreetMap credit the base map and the layers share
   viewer/dom.js          small page helpers the viewer's modules share
   viewer/streetview.js   the Street View link
   vendor/maplibre/       MapLibre GL JS (BSD-3-Clause)
@@ -285,7 +286,7 @@ test/
 - Private windows are ignored.
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
 - The automated tests give the shops layer a small made-up data file. The real data (about 50,000 places) was built and looked at in the viewer by hand on 2026-12-01 (see [Shops layer](#shops-layer)).
-- The automated tests give the seasons layer small made-up data files, and test the reading of the weather agency's pages against pages written to match the real ones. The real pages, the real elevation tiles and the real OpenStreetMap extract were first read by the build jobs on 2026-12-01: 58 cities for cherry, 51 for maple and 47 for ginkgo, and 2,731 of 2,733 spots got a height (see [Seasons layer](#seasons-layer)). The real data has not been looked at in the viewer yet.
+- The automated tests give the seasons layer small made-up data files, and test the reading of the weather agency's pages against pages written to match the real ones. The real pages, the real elevation tiles and the real OpenStreetMap extract were first read by the build jobs on 2026-12-01: 58 cities for cherry, 51 for maple and 47 for ginkgo, and all but two spots got a height. The review of that change checked the dates, the cities' positions and a sample of heights against the sources, went through the spots' names, and looked at the real data in the viewer in Chromium (see [Seasons layer](#seasons-layer)).
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - **Google Maps here** on Strava was checked on the real pages signed out, in Chromium. The signed-in pages and Firefox have only been tested on a stand-in for Strava's page (see [Google Maps here](#google-maps-here)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.

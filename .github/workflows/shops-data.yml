@@ -121,8 +121,8 @@ jobs:
         # tiles. Ones already in the published file are reused, so only new
         # spots are asked for. If the tiles cannot be read the file is still
         # written, without heights, and the run shows a warning.
-        # The minimums are about half of what the first build found on
-        # 1 December 2026 (2,105 cherry, 427 ginkgo and 201 maple spots).
+        # The minimums are about half of what the first builds found on
+        # 1 December 2026 (about 2,050 cherry, 430 ginkgo and 190 maple spots).
         run: |
           set -o pipefail
           curl --fail --silent --show-error --location --output earlier-spots.json \
