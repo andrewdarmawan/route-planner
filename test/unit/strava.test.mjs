@@ -86,6 +86,19 @@ test('only the tab that was opened for it gets the route', async () => {
   assert.ok(await fake.send({ type: 'strava-take-handoff' }, stravaSender(tabId)));
 });
 
+test('only the route builder gets the route, not other Strava map pages in that tab', async () => {
+  const tabId = await openInStrava(await savedRoute());
+  for (const url of [
+    'https://www.strava.com/maps/global-heatmap',
+    'https://www.strava.com/maps/created',
+    'https://www.strava.com/dashboard',
+  ]) {
+    assert.equal(await fake.send({ type: 'strava-take-handoff' }, stravaSender(tabId, url)), null, url);
+    assert.equal(await fake.send({ type: 'strava-handoff-done' }, stravaSender(tabId, url)), false, url);
+  }
+  assert.ok(await fake.send({ type: 'strava-take-handoff' }, stravaSender(tabId, `${ROUTE_BUILDER}?sport=ride`)));
+});
+
 test('a Strava page with nothing waiting gets nothing', async () => {
   assert.equal(await fake.send({ type: 'strava-take-handoff' }, stravaSender(55)), null);
 });
