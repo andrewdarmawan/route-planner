@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Route planner tools",
   "short_name": "Route tools",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Opens downloaded GPX files on a map, with distance, climbing and an elevation profile.",
   "icons": {
     "48": "icons/icon.svg",

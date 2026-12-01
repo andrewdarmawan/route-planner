@@ -34,10 +34,13 @@ const shiftJisGpx = (() => {
   return Buffer.concat([Buffer.from(before, 'latin1'), name, Buffer.from(after, 'latin1')]);
 })();
 const page = await readFile(join(here, 'site', 'index.html'));
+// Made-up traffic tiles with the real ones' layer and property names.
+const trafficTiles = await readFile(join(root, 'test', 'fixtures', 'traffic-sample.pmtiles'));
 
 // ------------------------------------------------------------ test website
 
 let onceServed = false;
+let trafficRequests = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const attachment = (name) => ({
@@ -58,6 +61,23 @@ const server = http.createServer((req, res) => {
     } else {
       onceServed = true;
       res.writeHead(200, attachment('once.gpx')).end(gpx);
+    }
+  } else if (url.pathname === '/traffic.pmtiles') {
+    // Answers byte ranges, as a PMTiles host must, and sends no CORS headers:
+    // the viewer has to reach it through the extension's own permissions.
+    trafficRequests++;
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+    if (range) {
+      const start = Number(range[1]);
+      const end = Math.min(range[2] ? Number(range[2]) : Infinity, trafficTiles.length - 1);
+      res.writeHead(206, {
+        'content-type': 'application/octet-stream',
+        'content-range': `bytes ${start}-${end}/${trafficTiles.length}`,
+        'accept-ranges': 'bytes',
+      });
+      res.end(trafficTiles.subarray(start, end + 1));
+    } else {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'accept-ranges': 'bytes' }).end(trafficTiles);
     }
   } else if (url.pathname === '/notes.txt') {
     res.writeHead(200, {
@@ -282,6 +302,58 @@ try {
     await driver.wait(until.urlContains('?id='), 5000, 'the opened file was never saved');
     // A file chosen from disk has no download to show.
     await expectStaysHidden('show-file', 500);
+    await closeTabAndReturn(siteHandle);
+  });
+
+  await step('the traffic layer loads only when switched on, and draws roads from the tiles', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    // Point the layer at the test website instead of the real tile host.
+    await driver.executeScript("localStorage.setItem('traffic-url', arguments[0])", `${site}traffic.pmtiles`);
+    await driver.navigate().refresh();
+    try {
+      await driver.findElement(By.id('file-input')).sendKeys(fixture);
+      await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+      const toggle = await driver.findElement(By.id('traffic-toggle'));
+      const legend = await driver.findElement(By.id('legend'));
+      assert.equal(await toggle.isSelected(), false, 'the layer starts switched off');
+      assert.equal(await legend.isDisplayed(), false);
+      await driver.sleep(1000);
+      assert.equal(trafficRequests, 0, 'the tile host was contacted before the layer was switched on');
+
+      await toggle.click();
+      await driver.wait(until.elementIsVisible(legend), 5000);
+      assert.equal((await driver.findElements(By.css('#legend-list li'))).length, 6);
+
+      const webgl = await driver.executeScript(
+        "return Boolean(document.createElement('canvas').getContext('webgl2'))",
+      );
+      if (!webgl) {
+        console.log('        (this Firefox has no WebGL, so the roads themselves were not checked; try HEADED=1)');
+      } else {
+        await driver.wait(
+          async () => Number(await driver.executeScript('return document.body.dataset.trafficRoads')) > 0,
+          15000,
+          'no roads from the traffic tiles reached the map',
+        );
+        assert.ok(trafficRequests > 0);
+        assert.match(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /国土交通省/);
+        await driver.sleep(1000);
+        await screenshot('viewer-traffic');
+
+        // Switched on, it stays on for the next route.
+        await driver.navigate().refresh();
+        await driver.wait(until.elementLocated(By.css('body[data-traffic="on"]')), 10000);
+        assert.equal(await driver.findElement(By.id('traffic-toggle')).isSelected(), true);
+      }
+
+      await driver.findElement(By.id('traffic-toggle')).click();
+      await driver.wait(until.elementLocated(By.css('body[data-traffic="off"]')), 5000);
+      assert.equal(await driver.findElement(By.id('legend')).isDisplayed(), false);
+      assert.doesNotMatch(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /国土交通省/);
+    } finally {
+      await driver.executeScript("localStorage.removeItem('traffic-url'); localStorage.removeItem('traffic');");
+    }
     await closeTabAndReturn(siteHandle);
   });
 

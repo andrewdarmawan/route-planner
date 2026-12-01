@@ -418,3 +418,146 @@ button.primary {
     display: none;
   }
 }
+
+/* Layer switches in the toolbar */
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle:hover {
+  border-color: var(--accent);
+}
+
+.toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* Legend, under the toolbar */
+
+#legend {
+  position: absolute;
+  top: 62px;
+  right: 54px;
+  width: 236px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+#legend h2 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+#legend ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#legend li small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* A short piece of road: the line on the white edge it has on the map. */
+#legend .swatch {
+  flex: none;
+  display: grid;
+  align-items: center;
+  width: 34px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+#legend .swatch i {
+  display: block;
+  border-top: 2px solid;
+  border-radius: 2px;
+}
+
+#legend p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+/* Road details popup. MapLibre's popup is white in both colour schemes. */
+
+.road-popup {
+  color: #1b1f23;
+  font-size: 13px;
+  line-height: 1.35;
+  min-width: 190px;
+}
+
+.road-popup strong {
+  display: block;
+  font-size: 14px;
+  padding-right: 14px;
+  overflow-wrap: anywhere;
+}
+
+.road-popup .kind {
+  display: block;
+  color: #5c6670;
+  font-size: 12px;
+}
+
+.road-popup dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 8px 0 0;
+}
+
+.road-popup dt {
+  color: #5c6670;
+}
+
+.road-popup dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.road-popup p {
+  margin: 8px 0 0;
+}
+
+.road-popup .source {
+  margin-top: 4px;
+  color: #5c6670;
+  font-size: 11px;
+}
+
+/* The map's credit line has a white background in both colour schemes. */
+
+.maplibregl-ctrl-attrib {
+  color: #1b1f23;
+}

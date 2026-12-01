@@ -2,7 +2,7 @@
 
 Personal cycling route tools for Firefox. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
-Planned next, in this order: a road traffic layer, sakura and autumn colour layers, and the same layers inside Strava's route builder.
+It can also colour main roads by how much traffic they carry. Planned next: opening Street View at a spot on the map, a rain radar layer, sakura and autumn colour layers, and the same layers inside Strava's route builder.
 
 ## Try it
 
@@ -20,6 +20,7 @@ A temporary add-on is removed when Firefox restarts. See [Keeping it installed](
 - Draws an elevation profile. Move over the profile or the route to read distance, height and gradient at that spot.
 - Offers four base maps: three from the Geospatial Information Authority of Japan (pale, standard, aerial photo) and OpenStreetMap. Zoomed out past about 300 km across, the Japanese maps hand over to OpenStreetMap (see [Map credits](#map-credits)).
 - Reads files in the encoding they declare, so Japanese names in Shift_JIS or EUC-JP files come out right.
+- Colours main roads by vehicles per day when **Traffic** is switched on (see [Traffic layer](#traffic-layer)).
 - Opens files you drop into the window or pick with **Open file**.
 - Keeps the last 10 routes so they can be reopened from the toolbar button.
 - Has a switch for automatic opening, on the page the toolbar button opens.
@@ -39,10 +40,33 @@ Files built in a page are held in case a download follows, in session storage th
 
 **Show in folder** appears only when Firefox's download list still has the file under the same name. Firefox renumbers downloads each time it starts, so after a restart the button may be missing for older routes.
 
+## Traffic layer
+
+Switch **Traffic** on in the toolbar to colour roads by how many vehicles use them in a day. Click a coloured road for its name, vehicles a day, how many of those are trucks and buses, and its lanes.
+
+| Colour | Vehicles a day |
+| --- | --- |
+| Lightest purple, thinnest | Under 1,000 (quiet) |
+| | 1,000 to 5,000 |
+| | 5,000 to 10,000 |
+| Darkest purple, widest | Over 10,000 (heavy) |
+| Grey | In the census, but without a count |
+| Grey, dashed | Expressway, where bicycles are not allowed |
+
+Things to know when reading it:
+
+- **Roads without colour were not counted.** The data covers expressways, national roads, prefectural roads and the main roads of the big designated cities. Ordinary city, town and village roads are not in it, and those are mostly the quiet ones.
+- **The four bands are a starting guess**, not a standard. They are one list in `extension/viewer/traffic.js` and easy to tune against roads you know.
+- **The counts are from autumn 2021**, mostly on weekdays, and some sections are estimates rather than counts. Traffic that autumn may have been a little below normal, and a road to a famous autumn-colour spot is busier on a November weekend than its number suggests.
+- Some national road bypasses are closed to bicycles too, and the data does not say which.
+
+The data is Japan's Road Traffic Census of 2021 (令和3年度 全国道路・街路交通情勢調査) from the Ministry of Land, Infrastructure, Transport and Tourism, under the Public Data License 1.0. The map tiles made from it are built and hosted by [shiwaku/mlit-road-traffic-census-converter](https://github.com/shiwaku/mlit-road-traffic-census-converter). The viewer reads that project's 655 MB tile file a few kilobytes at a time, only for the area on screen. If that host ever goes away, the same project publishes the file for download, and the viewer can be pointed at a copy (see [Development](#development)).
+
 ## Privacy
 
 - Route files are stored only in the extension's local storage on your computer. The ten most recent are kept and older ones are deleted.
 - The only network requests the viewer makes are for map tiles, to the Geospatial Information Authority of Japan or OpenStreetMap, depending on the base map. Those servers see which area you are looking at.
+- While the traffic layer is switched on, the viewer also requests traffic tiles from `shi-works.com`, which then sees the area too. Nothing is requested from it while the layer is off.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of Firefox's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - The extension asks for access to all websites. It needs that to fetch a download again and to notice GPX files built inside a page. The page script wraps one browser function (`URL.createObjectURL`), looks at the first 4 KB of text-like blobs, and passes on a blob only if it is a GPX file. It ignores images, video, audio, fonts, PDFs and archives. The extension accepts such a file only from a page of the site that made it.
 
@@ -53,6 +77,7 @@ The map shows the credit for whatever is on screen, in its bottom right corner.
 - Geospatial Information Authority of Japan tiles are credited as 「地理院タイル」, linked to [GSI's tile list](https://maps.gsi.go.jp/development/ichiran.html).
 - The aerial photo is made from Landsat 8 images at zoom levels 9 to 13, and GSI asks for those sources to be named, so the credit grows to include them at those zooms.
 - GSI's tiles at zoom 8 and below are built from other organisations' data and each needs a longer credit of its own. The viewer does not use them: zoomed out that far, it draws OpenStreetMap instead, with OpenStreetMap's credit.
+- The traffic layer is credited as 「出典：国土交通省 令和3年度 全国道路・街路交通情勢調査」 with a note that the tiles were converted by shiwaku and are shown processed, which is what the Public Data License asks for.
 
 ## Keeping it installed
 
@@ -73,7 +98,7 @@ Release Firefox only keeps signed extensions. Either route works:
 
 ```sh
 npm install        # also needed before the commands below
-npm test           # unit tests: GPX parsing and totals, saved routes, the background script
+npm test           # unit tests: GPX parsing and totals, saved routes, the background script, the traffic layer
 npm run test:e2e   # loads the extension into Firefox and downloads test files
 npm run lint       # checks the extension with Mozilla's web-ext
 npm run start      # runs Firefox with the extension loaded and live reload
@@ -81,7 +106,9 @@ npm run start      # runs Firefox with the extension loaded and live reload
 
 The end-to-end test needs Firefox and geckodriver. Set `FIREFOX_BIN` and `GECKODRIVER` to choose them. It runs headless by default; set `HEADED=1` to watch it, which is also needed where headless Firefox has no WebGL for the map.
 
-MapLibre GL JS is copied into `extension/vendor/` so the extension loads without a build step. After changing its version in `package.json`, run `npm run vendor`.
+MapLibre GL JS and PMTiles are copied into `extension/vendor/` so the extension loads without a build step. After changing a version in `package.json`, run `npm run vendor`.
+
+The traffic layer reads its tiles from the address in `extension/viewer/traffic.js`. To try another copy without editing code, run `localStorage.setItem('traffic-url', 'https://…/file.pmtiles')` in the viewer page's console and reload. The tests use this to read `test/fixtures/traffic-sample.pmtiles`, a few made-up roads with the real tiles' layer and property names; `test/fixtures/make-traffic-sample.py` rebuilds it.
 
 ### Layout
 
@@ -94,7 +121,10 @@ extension/
   lib/routes.js          changing the saved routes (background script only)
   lib/captures.js        GPX files noticed in pages, held until Firefox closes (background only)
   viewer/                the viewer page: map, totals, profile, GPX parsing
+  viewer/traffic.js      the traffic layer: its data, bands, colours and map layers
+  viewer/overlays.js     the layer switch, legend and road details on the page
   vendor/maplibre/       MapLibre GL JS (BSD-3-Clause)
+  vendor/pmtiles/        PMTiles (BSD-3-Clause), with the part of fflate it uses (MIT)
 test/
   unit/                  Node tests, with a stand-in for the browser's extension API
   e2e/                   Firefox test and its test website
@@ -106,5 +136,6 @@ test/
 - Climbing totals smooth the elevation over 50 m and ignore changes under 2 m, so they will differ a little from Strava and other tools.
 - Files without elevation data show no profile yet.
 - Private windows are ignored.
+- The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.
 - Firefox only. The viewer page itself also runs in other browsers, but the download catching relies on Firefox features.
