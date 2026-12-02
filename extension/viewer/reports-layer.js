@@ -1,12 +1,13 @@
-// What autumn colour spots report today, on the viewer's map: a switch in
-// the autumn legend, the reading of tenki.jp for the prefecture in the
-// middle of the map, and a disc for each place found. What tenki.jp's pages
+// The autumn colours layer of the viewer: what the places report today,
+// read from tenki.jp for the prefecture in the middle of the map, and a
+// maple leaf in the colour of its state for each place found. What tenki.jp's pages
 // say is read in lib/autumn-reports.js; lib/autumn-reports-loader.js asks
 // for them, slowly, and remembers them on this computer.
 
-import { $, element, setting } from './dom.js';
+import { $, element, setting, showLegendSection } from './dom.js';
 import { ext, hasStorage } from '../lib/store.js';
-import { REPORT_STATUSES, REPORTS_ATTRIBUTION, REPORTS_MIN_ZOOM, describeReading, describeReport, reportFeatures, reportsLayers } from '../lib/autumn-reports.js';
+import { REPORT_STATUSES, REPORTS_ATTRIBUTION, REPORTS_MIN_ZOOM, describeReading, describeReport, reportFeatures, reportLeaves, reportsLayers } from '../lib/autumn-reports.js';
+import { drawMapleLeaf, mapleLeafIcon } from '../lib/maple-leaf.js';
 import { REPORTS_STORE_KEY, createAutumnReports } from '../lib/autumn-reports-loader.js';
 
 const SOURCE = 'autumn-reports';
@@ -20,12 +21,9 @@ export function reportPopupContent(report) {
   box.append(element('strong', null, report.title));
   if (report.city) box.append(element('span', 'kind', report.city));
   const stage = element('p', 'stage');
-  const dot = element('i');
-  dot.style.background = report.color;
-  dot.style.borderColor = '#343a40';
   const words = element('span');
   words.append(element('b', null, report.status), ` (${report.word})`);
-  stage.append(dot, words);
+  stage.append(mapleLeafIcon(report.color, 18), words);
   box.append(stage);
   if (report.usual) box.append(element('p', 'dates', report.usual));
   const source = element('p', 'source');
@@ -39,20 +37,19 @@ export function reportPopupContent(report) {
 }
 
 /**
- * Wire up the reports switch of the autumn layer.
+ * Wire up the autumn colours switch. Nothing is read from tenki.jp until it
+ * is switched on.
  *
  * @param {Promise<import('../vendor/maplibre/maplibre-gl.mjs').Map>} mapReady
  * @param {object} options
- * @param {() => boolean} options.shown whether the autumn layer is on and showing today
- * @param {(listener: () => void) => void} options.onShownChange calls back when that may have changed
  * @param {(message: string) => void} options.toast
  * @param {() => void} [options.onChange] called when reports leave the map, so a popup about one can be closed
  * @returns {{at: (map: object, point: {x: number, y: number}) => object|null}}
  */
-export function initReports(mapReady, { shown, onShownChange, toast, onChange = () => {} }) {
-  const toggle = $('autumn-reports-toggle');
-  const list = $('autumn-reports-list');
-  const note = $('autumn-reports-note');
+export function initReports(mapReady, { toast, onChange = () => {} }) {
+  const toggle = $('autumn-toggle');
+  const list = $('autumn-list');
+  const note = $('autumn-note');
   const flag = (name, value) => {
     if (value === null) delete document.body.dataset[`autumnReports${name}`];
     else document.body.dataset[`autumnReports${name}`] = value;
@@ -62,9 +59,7 @@ export function initReports(mapReady, { shown, onShownChange, toast, onChange = 
   list.replaceChildren(
     ...REPORT_STATUSES.map((status) => {
       const row = element('li');
-      const dot = element('i', 'report-dot');
-      dot.style.background = status.color;
-      row.append(dot, element('span', null, status.label), element('small', null, status.word));
+      row.append(mapleLeafIcon(status.color, 16), element('span', null, status.label), element('small', null, status.word));
       return row;
     }),
   );
@@ -95,7 +90,7 @@ export function initReports(mapReady, { shown, onShownChange, toast, onChange = 
   let timer = null;
   let failed = false;
 
-  const active = () => toggle.checked && shown();
+  const active = () => toggle.checked;
   const spots = () => [...read.values()].flatMap((state) => state.spots.map((spot) => ({ ...spot, state })));
 
   function say(text) {
@@ -106,12 +101,16 @@ export function initReports(mapReady, { shown, onShownChange, toast, onChange = 
   function draw(map) {
     const data = reportFeatures(spots());
     if (!map.getSource(SOURCE)) {
+      for (const leaf of reportLeaves()) {
+        const { image, ratio } = drawMapleLeaf(leaf.color);
+        if (!map.hasImage(leaf.name)) map.addImage(leaf.name, image, { pixelRatio: ratio });
+      }
       map.addSource(SOURCE, { type: 'geojson', data, attribution: REPORTS_ATTRIBUTION });
       for (const layer of reportsLayers(LAYER, SOURCE)) map.addLayer(layer);
     } else {
       map.getSource(SOURCE).setData(data);
     }
-    // Over the estimated dots, whichever was switched on last.
+    // Over the blossom dots, whichever was switched on last.
     for (const layer of reportsLayers(LAYER, SOURCE)) map.moveLayer(layer.id);
     flag('Placed', String(data.features.length));
     flag('Drawn', null);
@@ -171,7 +170,7 @@ export function initReports(mapReady, { shown, onShownChange, toast, onChange = 
       clearTimeout(timer);
       timer = setTimeout(look, SETTLE_MS);
     });
-    // Tells the tests that discs have reached the screen.
+    // Tells the tests that leaves have reached the screen.
     map.on('idle', () => {
       if (!active() || !map.getLayer(LAYER)) return;
       flag('Drawn', String(map.queryRenderedFeatures({ layers: [LAYER] }).length));
@@ -180,8 +179,10 @@ export function initReports(mapReady, { shown, onShownChange, toast, onChange = 
 
   async function apply() {
     const on = active();
-    list.hidden = !toggle.checked;
-    setting.set('autumn-reports', toggle.checked ? 'on' : null);
+    showLegendSection('legend-autumn', on);
+    setting.set('autumn', on ? 'on' : null);
+    // Up to version 0.12 the reports had a switch of their own, inside the autumn layer.
+    setting.set('autumn-reports', null);
     const map = await mapReady;
     wire(map);
     for (const layer of reportsLayers(LAYER, SOURCE)) {
@@ -193,7 +194,7 @@ export function initReports(mapReady, { shown, onShownChange, toast, onChange = 
       onChange();
       flag('Drawn', null);
       flag('', 'off');
-      say(toggle.checked && $('autumn-toggle').checked ? 'The reports are today’s. Press Today to see them.' : '');
+      say('');
       return;
     }
     if (read.size) draw(map);
@@ -201,15 +202,13 @@ export function initReports(mapReady, { shown, onShownChange, toast, onChange = 
   }
 
   toggle.addEventListener('change', apply);
-  onShownChange(apply);
-  toggle.checked = setting.get('autumn-reports') === 'on';
-  list.hidden = !toggle.checked;
+  toggle.checked = setting.get('autumn') === 'on';
   if (toggle.checked) apply();
 
   return {
     at(map, point) {
       if (!active() || !map.getLayer(LAYER)) return null;
-      const reach = 5;
+      const reach = 8;
       const [feature] = map.queryRenderedFeatures(
         [
           [point.x - reach, point.y - reach],
