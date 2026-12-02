@@ -110,9 +110,9 @@ Other kinds of place can be added in one spot: `SHOP_CATEGORIES` in `extension/v
 
 ## Blossom layer
 
-Switch **Blossom** on in the toolbar to see where cherry trees are: how each spot should look on a day you choose, today to begin with, or any day you pick in the legend. (**Autumn** shows what the places themselves report instead: see [Autumn colours](#autumn-colours). Up to version 0.12 it showed ginkgo and maple spots from OpenStreetMap in the same way, but OpenStreetMap knows too few of them. Up to version 0.9 the two were one layer, Seasons; if that was on, Blossom is now.) Each spot is a dot with a pink ring. The dot is bigger and brighter the nearer the spot is to its best on that day, pale before, dull after, and small and grey out of season. Zoomed out to the whole country only the spots in season are drawn, so the blossom or the colour shows as a band moving up or down Japan as you change the day. The legend counts how many spots of each kind are at their best.
+Switch **Blossom** on in the toolbar to see where cherry trees are: how each spot should look on a day you choose, today to begin with, or any day you pick in the legend. (**Autumn** shows what the places themselves report instead: see [Autumn colours](#autumn-colours). Up to version 0.12 it showed ginkgo and maple spots from OpenStreetMap in the same way, but OpenStreetMap knows too few of them. Up to version 0.9 the two were one layer, Seasons; if that was on, Blossom is now.) Each spot is a dot with a pink ring. The dot is bigger and brighter the nearer the spot is to its best on that day, pale before, dull after, and small and grey out of season. Zoomed out to the whole country only the spots in season are drawn, so the blossom shows as a band moving up Japan as you change the day. The legend counts how many spots are in full bloom.
 
-Click a dot for the estimated dates (first flowers and full bloom, or leaves turning and falling), what they were worked out from, and how the spot is known.
+Click a dot for the estimated dates (first flowers and full bloom), what they were worked out from, and how the spot is known.
 
 **Where the spots come from.** [OpenStreetMap](https://www.openstreetmap.org/copyright), in three ways:
 
@@ -136,7 +136,7 @@ Other kinds of tree can be added in `SEASON_KINDS` in `extension/viewer/seasons.
 
 ## Autumn colours
 
-[tenki.jp](https://tenki.jp/kouyou/) (the Japan Weather Association) publishes, for several hundred well-known places, what each place itself reported that day: still green (青葉), starting to turn (色づき始め), at its best (紅葉見頃), starting to fade (色あせ始め) or fallen (落葉). It updates them once a day, at 15:00.
+[tenki.jp](https://tenki.jp/kouyou/) (the Japan Weather Association) publishes, for several hundred well-known places, what each place itself reported that day: still green (青葉), starting to turn (色づき始め), at its best (紅葉見頃), starting to fade (色あせ始め) or fallen (落葉). It updates them during the day (the listing on 2 December 2026 said 09:00, on 1 December 15:00).
 
 Switch **Autumn** on in the toolbar (or **Autumn colours** in the Layers panel on Strava) to show them as maple leaves in the state's colour: green, yellow, red, brown or grey, the places at their best a little larger and on top. They are today's reports, so there is no day to pick. (Up to version 0.12 they were a tick box inside the autumn legend, over estimated dots; that tick box is gone, and the layer's switch now reads tenki.jp.) Click a leaf in the viewer, or hover over it on Strava, for its name, its town, what it reported and when, and its usual best weeks; the viewer's popup links to the place's page on tenki.jp.
 
@@ -330,7 +330,7 @@ test/
 - Private windows are ignored.
 - The traffic layer has been tested against made-up tiles with the real layout, not yet against the real tile host.
 - The automated tests give the shops layer a small made-up data file. The real data (about 50,000 places) was built and looked at in the viewer by hand on 2026-12-01 (see [Shops layer](#shops-layer)).
-- The automated tests give the blossom and autumn layers small made-up data files, and test the reading of the weather agency's pages against pages written to match the real ones. The real pages, the real elevation tiles and the real OpenStreetMap extract were first read by the build jobs on 2026-12-01: 58 cities for cherry, 51 for maple and 47 for ginkgo, and all but two spots got a height. The review of that change checked the dates, the cities' positions and a sample of heights against the sources, went through the spots' names, and looked at the real data in the viewer in Chromium (see [Blossom layer](#blossom-layer)).
+- The automated tests give the blossom layer small made-up data files, and test the reading of the weather agency's pages against pages written to match the real ones. The real pages, the real elevation tiles and the real OpenStreetMap extract were first read by the build jobs on 2026-12-01: 58 cities for cherry, 51 for maple and 47 for ginkgo, and all but two spots got a height. The review of that change checked the dates, the cities' positions and a sample of heights against the sources, went through the spots' names, and looked at the real data in the viewer in Chromium (see [Blossom layer](#blossom-layer)).
 - The automated tests read the autumn colour reports from made-up pages in tenki.jp's layout. The reading was checked against the live pages by hand on 2026-12-01 (see [Autumn colours](#autumn-colours)).
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - **Google Maps here** on Strava was checked on the real pages signed out, in Chromium. The signed-in pages and Firefox have only been tested on a stand-in for Strava's page (see [Google Maps here](#google-maps-here)).
