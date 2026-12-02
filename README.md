@@ -61,12 +61,14 @@ Switch **Traffic** on in the toolbar to colour roads by how many vehicles use th
 
 | Colour | Vehicles a day |
 | --- | --- |
-| Lightest purple, thinnest | Under 1,000 (quiet) |
+| Lightest, thinnest | Under 1,000 (quiet) |
 | | 1,000 to 5,000 |
 | | 5,000 to 10,000 |
-| Darkest purple, widest | Over 10,000 (heavy) |
+| Darkest, widest | Over 10,000 (heavy) |
 | Grey | In the census, but without a count |
 | Grey, dashed | Expressway, where bicycles are not allowed |
+
+The roads are pink at first. The **Colour** buttons under the legend switch them to purple (the colour before version 0.14), green, brown or black, and the choice is kept.
 
 Things to know when reading it:
 
@@ -163,7 +165,7 @@ Google does not allow Street View images to be drawn on a map that is not Google
 
 On Strava's map pages (the route builder at `https://www.strava.com/maps/create`, and the other pages under `/maps`), a **Layers** button sits in the map's top right corner. It opens a small panel with the viewer's layers, drawn straight onto Strava's map while you plan:
 
-- **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. On Strava's map from zoom 12 each road gets a pair of thin, see-through lines, one on each side (one line down the middle further out), so the road, your route and the heatmap stay in sight between them; the **Strength** slider sets how strong they look. Hover over a road to see its name and count.
+- **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. On Strava's map each road is a see-through line of round dots down its middle, so the road, your route and the heatmap show between the dots. **Draw as** offers two more looks, both from zoom 12 with one line down the middle further out: **Dotted pair**, a line of dots on each side of the road, and **Lines**, a thin solid line on each side (the look of versions 0.11 to 0.13). The **Strength** slider sets how strong they look, and the **Colour** buttons pick pink (the first choice, which stands apart from Strava's blue heatmap and orange route), purple, green, brown or black. Hover over a road to see its name and count.
 - **Rain radar**: JMA's rain for the past hour and the next hour's forecast, with a time slider and **Now** to jump back to the newest picture. It refreshes every 2½ minutes while on.
 - **Shops**: convenience stores (a letter per chain) and michi-no-eki. Hover over a badge to see its name and opening hours.
 - **Cherry blossom**: cherry spots, coloured by how they look on the day chosen (today unless you pick another), with how many are in full bloom. Hover over a dot for its name, stage and usual dates.

@@ -173,7 +173,14 @@
       const latitude = camera?.getTarget()?.lookAtPoint?.latitude;
       if (!(metersPerPixel > 0) || !Number.isFinite(latitude)) return null;
       const zoom = Math.log2((EARTH * Math.cos((latitude * Math.PI) / 180)) / (512 * metersPerPixel));
-      return Number.isFinite(zoom) ? zoom : null;
+      if (!Number.isFinite(zoom)) return null;
+      // A whole zoom, such as #15 in the page address, comes out a hair above
+      // or below it. Kept whole: MapLibre scales dashes by the zoom
+      // rounded down, so at 14.99999997 the traffic dots are drawn as for zoom
+      // 14 stretched twice, as long dashes, instead of round dots. A 100,000th
+      // of a zoom moves nothing on the screen.
+      const whole = Math.round(zoom);
+      return Math.abs(zoom - whole) < 1e-5 ? whole : zoom;
     } catch {
       return null;
     }
