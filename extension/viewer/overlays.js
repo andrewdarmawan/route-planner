@@ -137,14 +137,13 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
     },
   });
   // A popup about a spot goes when the layer does, or shows another day.
-  const closeSeasonPopup = () => {
-    if (popup?.getElement()?.querySelector('.season-popup')) popup.remove();
+  const closePopupOf = (selector) => () => {
+    if (popup?.getElement()?.querySelector(selector)) popup.remove();
   };
-  const seasons = initSeasons(mapReady, { toast, onChange: closeSeasonPopup });
-  // What the places themselves report today goes with the autumn layer, while it shows today.
-  const autumn = seasons.layer('autumn');
-  const reports = initReports(mapReady, { shown: autumn.showsToday, onShownChange: autumn.listen, toast, onChange: closeSeasonPopup });
-  /** The report or, failing that, the estimated spot at a place on the screen. */
+  const seasons = initSeasons(mapReady, { toast, onChange: closePopupOf('.season-popup:not(.report-popup)') });
+  // Autumn colours: what the places themselves report today.
+  const reports = initReports(mapReady, { toast, onChange: closePopupOf('.report-popup') });
+  /** The autumn report or, failing that, the blossom spot at a place on the screen. */
   const seasonAt = (map, point) => reports.at(map, point) ?? seasons.at(map, point);
 
   // For development and for anyone hosting their own copy of the tiles.

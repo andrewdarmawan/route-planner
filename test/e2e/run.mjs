@@ -587,7 +587,7 @@ try {
     await closeTabAndReturn(siteHandle);
   });
 
-  await step('the blossom and autumn layers each show their spots as they look on a chosen day, and a clicked spot gives its dates', async () => {
+  await step('the blossom layer shows its spots as they look on a chosen day, and a clicked spot gives its dates', async () => {
     await driver.switchTo().newWindow('tab');
     await driver.get(`${viewerOrigin}/viewer/index.html`);
     // Point the layers at the test website instead of the real data files.
@@ -628,9 +628,7 @@ try {
       await driver.wait(until.elementIsVisible(await byId('legend-blossom')), 5000);
       assert.equal(await (await byId('legend-autumn')).isDisplayed(), false);
       assert.equal((await driver.findElements(By.css('#blossom-list li'))).length, 1);
-      assert.equal((await driver.findElements(By.css('#autumn-list li'))).length, 2);
       assert.equal(await driver.findElement(By.css('#legend-blossom a')).getAttribute('href'), 'https://tenki.jp/sakura/');
-      assert.equal(await driver.findElement(By.css('#legend-autumn a')).getAttribute('href'), 'https://tenki.jp/kouyou/');
       // The day shown starts at today, in Japan.
       const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
       assert.equal(await (await byId('blossom-day')).getAttribute('value'), today);
@@ -685,26 +683,9 @@ try {
         assert.equal((await driver.findElements(By.css('.spot-popup a.google-maps'))).length, 1);
         await screenshot('viewer-blossom-popup');
 
-        // Autumn colours as well: the same download serves it, it has a day
-        // of its own, and blossom keeps the day it was showing. In late
-        // November the maple valley is at its best and the ginkgos are not.
-        await (await byId('autumn-toggle')).click();
-        await driver.wait(until.elementIsVisible(await byId('legend-autumn')), 5000);
-        await switched('autumn', 'on');
-        assert.deepEqual(requests.seasons, { spots: 1, dates: 1 }, 'the data was downloaded again for the second layer');
-        assert.equal(await (await byId('autumn-day')).getAttribute('value'), today);
-        assert.equal(await data('autumnCount'), '2');
-        await showDay('autumn', '2026-11-22');
-        assert.equal(await data('autumnBest'), '0,1');
-        assert.match(await driver.findElement(By.css('#autumn-list li:last-child')).getText(), /Maple\s*1 at their best/);
-        assert.equal(await data('blossomDay'), '2027-04-02');
-        assert.equal(await data('blossomBest'), '2');
-        await driver.wait(async () => Number(await data('autumnDrawn')) === 2, 15000, 'the autumn spots never reached the map');
-        await driver.sleep(500);
-        await screenshot('viewer-blossom-and-autumn');
-
         // Another day for the blossom: a popup about the day before goes. In
         // late November the cherries are grey.
+        await driver.executeScript("document.querySelector('.maplibregl-popup-close-button').click()");
         await clickStart();
         await driver.wait(until.elementLocated(By.css('.spot-popup .season-popup')), 5000);
         await showDay('blossom', '2026-11-22');
@@ -720,17 +701,14 @@ try {
         await (await byId('blossom-today')).click();
         await driver.wait(until.elementLocated(By.css(`body[data-blossom-day="${today}"]`)), 5000);
         assert.equal(await (await byId('blossom-today')).isEnabled(), false);
-        assert.equal(await data('autumnDay'), '2026-11-22');
 
-        // Switching the layer off takes a spot's popup with it, and leaves the other layer on.
+        // Switching the layer off takes a spot's popup with it.
         await clickStart();
         await driver.wait(until.elementLocated(By.css('.spot-popup .season-popup')), 5000);
         await (await byId('blossom-toggle')).click();
         await switched('blossom', 'off');
         assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 0, 'the popup stayed after the layer was switched off');
-        assert.equal(await data('autumn'), 'on');
         assert.equal(await (await byId('legend-blossom')).isDisplayed(), false);
-        assert.equal(await (await byId('legend-autumn')).isDisplayed(), true);
         // With blossom off, a click on the cherry tree finds nothing of the seasons.
         await clickStart();
         await driver.sleep(600);
@@ -742,9 +720,7 @@ try {
         // Switched on, they stay on for the next route, and off and on again does not download twice.
         await driver.navigate().refresh();
         await switched('blossom', 'on');
-        await switched('autumn', 'on');
         assert.equal(await (await byId('blossom-toggle')).isSelected(), true);
-        assert.equal(await (await byId('autumn-toggle')).isSelected(), true);
         const downloads = { ...requests.seasons };
         await (await byId('blossom-toggle')).click();
         await switched('blossom', 'off');
@@ -752,14 +728,13 @@ try {
         await switched('blossom', 'on');
         assert.deepEqual(requests.seasons, downloads, 'the data was downloaded again for a second switch-on');
 
-        // Someone who had the old single "Seasons" layer on gets both.
+        // Someone who had the old single "Seasons" layer on gets the blossom;
+        // autumn colours, which now read tenki.jp, wait to be asked for.
         await driver.executeScript("localStorage.removeItem('blossom'); localStorage.removeItem('autumn'); localStorage.setItem('seasons', 'on');");
         await driver.navigate().refresh();
         await switched('blossom', 'on');
-        await switched('autumn', 'on');
-        assert.deepEqual(await driver.executeScript("return ['seasons', 'blossom', 'autumn'].map((key) => localStorage.getItem(key))"), [null, 'on', 'on']);
-        await (await byId('autumn-toggle')).click();
-        await switched('autumn', 'off');
+        assert.deepEqual(await driver.executeScript("return ['seasons', 'blossom', 'autumn'].map((key) => localStorage.getItem(key))"), [null, 'on', null]);
+        assert.equal(await (await byId('autumn-toggle')).isSelected(), false);
       }
 
       await (await byId('blossom-toggle')).click();
@@ -773,7 +748,7 @@ try {
     await closeTabAndReturn(siteHandle);
   });
 
-  await step('with reports switched on, the autumn layer shows what the places near the middle of the map report today, read from tenki.jp', async () => {
+  await step('the autumn layer shows what the places near the middle of the map report today, read from tenki.jp, as maple leaves', async () => {
     await driver.switchTo().newWindow('tab');
     await driver.get(`${viewerOrigin}/viewer/index.html`);
     // Stand-ins for tenki.jp and the two lookups, on the test website.
@@ -781,6 +756,8 @@ try {
       `localStorage.setItem('seasons-spots-url', arguments[0] + 'seasons-spots-japan.json');
        localStorage.setItem('seasons-dates-url', arguments[0] + 'seasons-dates-japan.json');
        localStorage.setItem('reports-url', arguments[0] + 'tenki');
+       // Before version 0.13 the reports had a switch of their own; it is forgotten.
+       localStorage.setItem('autumn-reports', 'on');
        localStorage.setItem('geocoder-url', arguments[0] + 'gsi/search');
        localStorage.setItem('reverse-geocoder-url', arguments[0] + 'gsi/reverse');`,
       site,
@@ -790,6 +767,7 @@ try {
     const data = (name) => driver.executeScript('return document.body.dataset[arguments[0]]', name);
     const state = (value) => driver.wait(until.elementLocated(By.css(`body[data-autumn-reports="${value}"]`)), 30000);
     const before = { ...requests.reports };
+    const seasonsBefore = { ...requests.seasons };
     const since = () => Object.fromEntries(Object.entries(requests.reports).map(([key, value]) => [key, value - before[key]]));
     try {
       await driver.findElement(By.id('file-input')).sendKeys(fixture);
@@ -800,19 +778,21 @@ try {
         return;
       }
       await driver.wait(until.elementLocated(By.css('body[data-map="ready"]')), 15000);
-      await driver.findElement(By.id('autumn-toggle')).click();
-      await driver.wait(until.elementLocated(By.css('body[data-autumn="on"]')), 10000);
-      assert.equal(await driver.findElement(By.id('autumn-reports-toggle')).isSelected(), false, 'the reports start switched off');
       await driver.sleep(1500);
-      assert.deepEqual(since(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read before the reports were switched on');
+      assert.equal(await driver.findElement(By.id('autumn-toggle')).isSelected(), false, 'the layer starts switched off');
+      assert.deepEqual(since(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read before the layer was switched on');
 
-      // Switched on: the prefecture in the middle of the map, its two pages, and each place looked up once.
-      await driver.findElement(By.id('autumn-reports-toggle')).click();
+      // Switched on: the prefecture in the middle of the map, its two pages,
+      // and each place looked up once. OpenStreetMap's trees are not downloaded.
+      await driver.findElement(By.id('autumn-toggle')).click();
       await state('on');
       assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
+      assert.deepEqual(requests.seasons, seasonsBefore, 'the OpenStreetMap spots were downloaded for autumn');
       assert.equal(await data('autumnReportsPlaced'), '2');
       await driver.wait(async () => Number(await data('autumnReportsDrawn')) === 2, 15000, 'the reports never reached the map');
-      assert.match(await driver.findElement(By.id('autumn-reports-note')).getText(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
+      // A key of five maple leaves, and leaves on the map.
+      assert.equal((await driver.findElements(By.css('#autumn-list li svg.maple-leaf'))).length, 5);
+      assert.match(await driver.findElement(By.id('autumn-note')).getText(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
       assert.match(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /tenki\.jp（日本気象協会）[\s\S]*国土地理院 住所検索/);
       await screenshot('viewer-autumn-reports');
 
@@ -826,17 +806,24 @@ try {
       assert.match(await popup.getText(), /長瀞[\s\S]*長瀞町[\s\S]*At its best \(紅葉見頃\)[\s\S]*Reported \d{1,2} [A-Z][a-z]{2}, 15:00 by the place itself, on tenki\.jp\./);
       assert.equal(await popup.findElement(By.css('a')).getAttribute('href'), `${site}tenki/kouyou/3/14/90001.html`);
 
-      // Another day takes them off the map; a new visit brings them back from what was kept.
-      await driver.executeScript("const box = document.getElementById('autumn-day'); box.value = '2026-11-22'; box.dispatchEvent(new Event('change', { bubbles: true }));");
-      await state('off');
-      assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 0);
+      // A new visit brings them back from what was kept.
       await driver.navigate().refresh();
       await driver.findElement(By.id('file-input')).sendKeys(fixture);
       await state('on');
       await driver.wait(async () => Number(await data('autumnReportsDrawn')) === 2, 15000, 'the reports did not come back');
       assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 }, 'tenki.jp was asked again for what was kept');
-      await driver.findElement(By.id('autumn-reports-toggle')).click();
+      assert.equal(await driver.executeScript("return localStorage.getItem('autumn-reports')"), null);
+      // Switched off, they leave the map with their popup.
+      const [x2, y2] = await driver.executeScript(
+        `const r = document.querySelector('.marker-start').getBoundingClientRect();
+         return [r.left + r.width / 2, r.top + r.height / 2];`,
+      );
+      await driver.actions().move({ x: Math.round(x2), y: Math.round(y2) }).click().perform();
+      await driver.wait(until.elementLocated(By.css('.spot-popup .report-popup')), 5000);
+      await driver.findElement(By.id('autumn-toggle')).click();
       await state('off');
+      assert.equal((await driver.findElements(By.css('.spot-popup'))).length, 0);
+      assert.equal(await driver.findElement(By.id('legend-autumn')).isDisplayed(), false);
     } finally {
       await driver.executeScript(
         "for (const key of ['seasons-spots-url', 'seasons-dates-url', 'reports-url', 'geocoder-url', 'reverse-geocoder-url', 'autumn', 'autumn-reports']) localStorage.removeItem(key);",

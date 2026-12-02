@@ -39,7 +39,7 @@
         <input id="blossom-toggle" type="checkbox" />
         <span>Blossom</span>
       </label>
-      <label class="toggle" title="Show ginkgo and maple spots, and how far their colours should be on a day you choose">
+      <label class="toggle" title="Show how the autumn colours are at places near the middle of the map today, as they report on tenki.jp">
         <input id="autumn-toggle" type="checkbox" />
         <span>Autumn</span>
       </label>
@@ -82,19 +82,9 @@
       </section>
       <section id="legend-autumn" hidden>
         <h2>Autumn colours</h2>
-        <div class="seasons-day">
-          <input id="autumn-day" type="date" aria-label="The day to show" />
-          <button id="autumn-today" type="button" title="Go back to today">Today</button>
-        </div>
-        <ul id="autumn-list" class="seasons-list"></ul>
-        <p>Bigger, brighter dots are nearer their best colour that day; grey ones are out of season. These are estimates from the weather agency's cities, not reports from each spot. Click a dot for its dates.</p>
-        <p id="autumn-data-note"></p>
-        <label class="reports-switch" title="Your browser reads tenki.jp's autumn colour pages for the prefecture in the middle of the map. What it reads stays on this computer.">
-          <input id="autumn-reports-toggle" type="checkbox" />
-          <span>What the places report today, from <a href="https://tenki.jp/kouyou/" target="_blank" rel="noopener">tenki.jp</a></span>
-        </label>
-        <ul id="autumn-reports-list" class="seasons-list reports-list" hidden></ul>
-        <p id="autumn-reports-note" hidden></p>
+        <ul id="autumn-list" class="seasons-list reports-list"></ul>
+        <p id="autumn-note" hidden></p>
+        <p>What the places report today on <a href="https://tenki.jp/kouyou/" target="_blank" rel="noopener">tenki.jp</a>, for the prefecture in the middle of the map. Your browser reads their pages; what it reads stays on this computer. Click a leaf for the place.</p>
       </section>
     </aside>
 

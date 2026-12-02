@@ -423,32 +423,38 @@ export function reportFeatures(spots) {
       .map((spot) => ({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [spot.lon, spot.lat] },
-        properties: { id: spot.id, color: STATUS_BY_ID.get(spot.status).color, order: spot.status === 'peak' ? 1 : 0 },
+        properties: { id: spot.id, status: spot.status, order: spot.status === 'peak' ? 1 : 0 },
       })),
   };
 }
 
+/** The name of the map picture of a leaf in a state's colour. */
+export const leafImageName = (status) => `autumn-leaf-${status}`;
+
+/** The leaf pictures the reports layer needs, one for each state: their names and colours. */
+export const reportLeaves = () => REPORT_STATUSES.map((status) => ({ name: leafImageName(status.id), color: status.color }));
+
 /**
- * The map layers that draw the reports: a white disc with the state's
- * colour inside, larger than the estimated dots and unlike them, so that a
- * report is not taken for an estimate.
+ * The map layer that draws the reports: a maple leaf in the colour of the
+ * place's state, those at their best a little larger and on top. Every leaf
+ * is drawn, even where they overlap: there are seldom more than a few dozen
+ * in a prefecture. The pictures are added under the names `reportLeaves`
+ * gives.
  */
 export function reportsLayers(id, source) {
-  const radius = (scale) => ['interpolate', ['linear'], ['zoom'], 6, 4 * scale, 10, 7 * scale, 14, 9 * scale];
+  const size = (scale) => ['case', ['==', ['get', 'status'], 'peak'], scale * 1.15, scale];
   return [
     {
-      id: `${id}-halo`,
-      type: 'circle',
-      source,
-      layout: { 'circle-sort-key': ['get', 'order'] },
-      paint: { 'circle-radius': radius(1.45), 'circle-color': '#ffffff', 'circle-stroke-color': '#343a40', 'circle-stroke-width': 1 },
-    },
-    {
       id,
-      type: 'circle',
+      type: 'symbol',
       source,
-      layout: { 'circle-sort-key': ['get', 'order'] },
-      paint: { 'circle-radius': radius(1), 'circle-color': ['get', 'color'] },
+      layout: {
+        'icon-image': ['concat', 'autumn-leaf-', ['get', 'status']],
+        'icon-size': ['interpolate', ['linear'], ['zoom'], 6, size(0.6), 10, size(0.85), 14, size(1.1)],
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'symbol-sort-key': ['get', 'order'],
+      },
     },
   ];
 }

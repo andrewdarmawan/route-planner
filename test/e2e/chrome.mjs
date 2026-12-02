@@ -346,7 +346,7 @@ try {
     await page.close();
   });
 
-  await step('the blossom and autumn layers each show their spots as they look on a chosen day, and a clicked spot gives its dates', async () => {
+  await step('the blossom layer shows its spots as they look on a chosen day, and a clicked spot gives its dates', async () => {
     const page = await openViewer();
     await page.evaluate(
       ([spots, dates]) => {
@@ -398,19 +398,11 @@ try {
       assert.match(await popup.innerText(), /試験の一本桜[\s\S]*Full bloom on 2 Apr[\s\S]*Blooms about 2\d Mar[\s\S]*Worked out from 熊谷[\s\S]*3 days early[\s\S]*Reports from the places themselves: tenki\.jp/);
       assert.deepEqual(await popup.locator('a').evaluateAll((links) => links.map((link) => link.href)), ['https://www.openstreetmap.org/node/201', 'https://tenki.jp/sakura/']);
 
-      // Autumn colours as well, with a day of its own: the same download serves both.
-      await page.click('#autumn-toggle');
-      await page.waitForSelector('body[data-autumn="on"]', { timeout: 10000 });
-      assert.deepEqual(requests.seasons, { spots: 1, dates: 1 });
-      assert.equal(await data(page, 'autumnCount'), '2');
-      await page.fill('#autumn-day', '2026-11-22');
-      await page.waitForSelector('body[data-autumn-day="2026-11-22"]', { timeout: 5000 });
-      assert.equal(await data(page, 'autumnBest'), '0,1');
-      assert.equal(await data(page, 'blossomDay'), '2027-04-02');
-      await until(async () => Number(await data(page, 'autumnDrawn')) === 2, 'the autumn spots never reached the map');
-      await page.screenshot({ path: join(artifacts, 'chrome-viewer-blossom-and-autumn.png') });
+      await until(async () => Number(await data(page, 'blossomDrawn')) === 3, 'the spots never came back');
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-blossom.png') });
 
       // Another day takes a popup, which was about the day before, with it.
+      await page.locator('.maplibregl-popup-close-button').click();
       await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
       await popup.waitFor({ timeout: 5000 });
       await page.fill('#blossom-day', '2026-11-22');
@@ -419,9 +411,8 @@ try {
       assert.equal(await data(page, 'blossomBest'), '0');
       await page.click('#blossom-today');
       await until(async () => (await page.locator('#blossom-today').isDisabled()), '"Today" did not go back to today');
-      assert.equal(await data(page, 'autumnDay'), '2026-11-22');
 
-      // The credits show while either layer does, once, and go with the last of them.
+      // The credits show while the layer does, once, and go with it.
       const credit = () => page.locator('.maplibregl-ctrl-attrib').innerText();
       assert.match(await credit(), /出典：気象庁ホームページ[\s\S]*国土地理院 標高タイル/);
       assert.equal((await credit()).match(/気象庁/g).length, 1, await credit());
@@ -433,11 +424,7 @@ try {
       await page.selectOption('#basemap', 'gsi-pale');
       await page.click('#blossom-toggle');
       await page.waitForSelector('body[data-blossom="off"]', { timeout: 5000 });
-      assert.equal(await data(page, 'autumn'), 'on');
-      assert.match(await credit(), /気象庁/);
-      await page.click('#autumn-toggle');
-      await page.waitForSelector('body[data-autumn="off"]', { timeout: 5000 });
-      await until(async () => !/気象庁/.test(await credit()), 'the credit stayed after the layers were switched off');
+      await until(async () => !/気象庁/.test(await credit()), 'the credit stayed after the layer was switched off');
     } finally {
       await page.evaluate(() => {
         for (const key of ['seasons-spots-url', 'seasons-dates-url', 'seasons', 'blossom', 'autumn']) localStorage.removeItem(key);
@@ -606,12 +593,14 @@ try {
     await context.unroute('https://shop.example/**');
   });
 
-  await step('with reports switched on, the autumn layer shows what the places near the middle of the map report today', async () => {
+  await step('the autumn layer shows what the places near the middle of the map report today, as maple leaves', async () => {
     const page = await openViewer();
     await page.evaluate(
       async ([site]) => {
         localStorage.setItem('seasons-spots-url', `${site}seasons-spots-japan.json`);
         localStorage.setItem('seasons-dates-url', `${site}seasons-dates-japan.json`);
+        // Before version 0.13 the reports had a switch of their own; it is forgotten.
+        localStorage.setItem('autumn-reports', 'on');
         // Stand-ins for tenki.jp and the two lookups.
         localStorage.setItem('reports-url', `${site}tenki`);
         localStorage.setItem('geocoder-url', `${site}gsi/search`);
@@ -624,24 +613,30 @@ try {
     try {
       await openFixture(page);
       const before = { ...requests.reports };
+      const seasonsBefore = { ...requests.seasons };
       const since = () => Object.fromEntries(Object.entries(requests.reports).map(([key, value]) => [key, value - before[key]]));
-      await page.click('#autumn-toggle');
-      await page.waitForSelector('body[data-autumn="on"]', { timeout: 10000 });
-      assert.equal(await page.locator('#autumn-reports-toggle').isChecked(), false, 'the reports start switched off');
       await sleep(1500);
-      assert.deepEqual(since(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read before the reports were switched on');
+      assert.equal(await page.locator('#autumn-toggle').isChecked(), false, 'the layer starts switched off');
+      assert.equal(await page.locator('#legend-autumn').isVisible(), false);
+      assert.deepEqual(since(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read before the layer was switched on');
 
       // Switched on: the prefecture in the middle of the map is asked for, its
       // two listing pages are read. The place on tenki.jp's map needs nothing
       // more; the two that are not have their own page read once, and the one
-      // with an address is looked up.
-      await page.click('#autumn-reports-toggle');
+      // with an address is looked up. No OpenStreetMap spots are downloaded.
+      await page.click('#autumn-toggle');
       await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 30000 });
+      assert.deepEqual(requests.seasons, seasonsBefore, 'the OpenStreetMap spots were downloaded for autumn');
       assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
       assert.equal(await data(page, 'autumnReportsPlaced'), '2');
       await until(async () => Number(await data(page, 'autumnReportsDrawn')) === 2, 'the reports never reached the map');
-      assert.match(await page.locator('#autumn-reports-note').innerText(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
-      assert.equal(await page.locator('#autumn-reports-list li').count(), 5);
+      assert.match(await page.locator('#autumn-note').innerText(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
+      // A key of five leaves, one for each state; and leaves, not discs, on the map.
+      assert.equal(await page.locator('#autumn-list li svg.maple-leaf').count(), 5);
+      assert.deepEqual(
+        await page.evaluate(() => [...document.querySelectorAll('#autumn-list li')].map((row) => row.querySelector('path').getAttribute('fill'))),
+        ['#5c9e3f', '#f0b400', '#e03131', '#a8623a', '#868e96'],
+      );
       assert.match(await page.locator('.maplibregl-ctrl-attrib').innerText(), /tenki\.jp（日本気象協会）[\s\S]*国土地理院 住所検索/);
       await page.screenshot({ path: join(artifacts, 'chrome-viewer-autumn-reports.png') });
 
@@ -658,34 +653,24 @@ try {
       assert.equal(await popup.locator('a').getAttribute('href'), `${site}tenki/kouyou/3/14/90001.html`);
       await page.screenshot({ path: join(artifacts, 'chrome-viewer-autumn-report-popup.png') });
 
-      // The reports are today's: another day takes them, and their popup, off the map.
-      await page.fill('#autumn-day', '2026-11-22');
-      await page.waitForSelector('body[data-autumn-reports="off"]', { timeout: 5000 });
-      assert.equal(await page.locator('.spot-popup').count(), 0);
-      assert.match(await page.locator('#autumn-reports-note').innerText(), /Press Today/);
-      await clickStart();
-      await sleep(700);
-      assert.equal(await page.locator('.report-popup').count(), 0, 'a hidden report still answered a click');
-      await page.keyboard.press('Escape');
-      // Back to today: they return, from what was read, with nothing asked again.
-      await page.click('#autumn-today');
-      await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 10000 });
-      await until(async () => Number(await data(page, 'autumnReportsDrawn')) === 2, 'the reports did not come back');
-      assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
-
       // The choice is kept, and so is what was read: a new visit asks tenki.jp nothing.
       await page.reload();
       await openFixture(page);
       await page.waitForSelector('body[data-autumn-reports="on"]', { timeout: 20000 });
-      assert.equal(await page.locator('#autumn-reports-toggle').isChecked(), true);
+      assert.equal(await page.locator('#autumn-toggle').isChecked(), true);
+      assert.equal(await page.evaluate(() => localStorage.getItem('autumn-reports')), null);
       assert.equal(await data(page, 'autumnReportsPlaced'), '2');
       assert.deepEqual(since(), { listings: 2, places: 2, searches: 1, reverse: 1 });
 
-      // Switched off, they leave the map and the credits.
-      await page.click('#autumn-reports-toggle');
+      // Switched off, they leave the map, their popup and the credits.
+      await clickStart();
+      await popup.waitFor({ timeout: 5000 });
+      await page.click('#autumn-toggle');
       await page.waitForSelector('body[data-autumn-reports="off"]', { timeout: 5000 });
+      assert.equal(await page.locator('.spot-popup').count(), 0);
       await until(async () => !/tenki\.jp/.test(await page.locator('.maplibregl-ctrl-attrib').innerText()), 'the credit stayed after the reports were switched off');
-      assert.equal(await page.locator('#autumn-reports-list').isVisible(), false);
+      assert.equal(await page.locator('#legend-autumn').isVisible(), false);
+      assert.equal(await page.evaluate(() => localStorage.getItem('autumn')), null);
     } finally {
       await page.evaluate(async () => {
         for (const key of ['seasons-spots-url', 'seasons-dates-url', 'reports-url', 'geocoder-url', 'reverse-geocoder-url', 'autumn', 'autumn-reports']) localStorage.removeItem(key);
@@ -739,8 +724,7 @@ try {
           shops: count('route-planner-shops'),
           roads: count('route-planner-traffic-roads'),
           blossom: count('route-planner-blossom'),
-          autumn: count('route-planner-autumn'),
-          reports: count('route-planner-autumn-reports'),
+          autumn: count('route-planner-autumn-reports'),
           rainTiles: map.getSource('route-planner-rain')?.tiles?.[0] ?? null,
         };
       });
@@ -787,29 +771,26 @@ try {
       await blossom.locator('input[type=date]').fill('2027-04-02');
       await until(async () => /^2 in full bloom/.test((await blossom.locator('li small').first().textContent()) ?? ''), 'the day did not change the spots');
       assert.equal(await blossom.locator('.note a').getAttribute('href'), 'https://tenki.jp/sakura/');
-      // Autumn colours, with a day of its own and no second download.
-      await panel.getByLabel('Autumn colours').check();
-      await until(async () => (await onMap())?.autumn > 0, 'no autumn spots reached the map');
-      const autumn = panel.locator('section', { hasText: 'Autumn colours' });
-      await autumn.locator('input[type=date]').fill('2026-11-22');
-      await until(async () => /^1 at their best/.test((await autumn.locator('ul').first().locator('li small').last().textContent()) ?? ''), 'the day did not change the autumn spots');
-      assert.match((await blossom.locator('li small').first().textContent()) ?? '', /^2 in full bloom/);
-      assert.deepEqual(requests.seasons, { spots: seasonsBefore.spots + 1, dates: seasonsBefore.dates + 1 });
 
-      // What the places report today, from tenki.jp: off until asked for, and
-      // only for today. The pages are read through the background script.
-      const reportsSwitch = autumn.getByLabel('What the places report today');
-      assert.equal(await reportsSwitch.isChecked(), false, 'the reports start switched off');
-      await reportsSwitch.check();
-      await until(async () => /Press Today/.test((await autumn.locator('p[role=status]').last().textContent()) ?? ''), 'the reports did not say they are only for today');
-      await sleep(1500);
-      assert.deepEqual(reportsSince(), { listings: 0, places: 0, searches: 0, reverse: 0 }, 'tenki.jp was read while the reports could not show');
-      assert.equal((await onMap()).reports, -1);
-      await autumn.locator('button', { hasText: 'Today' }).click();
-      await until(async () => (await onMap())?.reports === 2, 'the reports never reached the map', 40000);
+      // Autumn colours: what the places report today, from tenki.jp, as maple
+      // leaves. The pages are read through the background script; nothing more
+      // is downloaded for OpenStreetMap's trees.
+      await panel.getByLabel('Autumn colours').check();
+      const autumn = panel.locator('section', { hasText: 'Autumn colours' });
+      await until(async () => (await onMap())?.autumn === 2, 'the reports never reached the map', 40000);
       await until(async () => /could not be found/.test((await autumn.locator('p[role=status]').last().textContent()) ?? ''), 'the reading never finished', 20000);
       assert.match(await autumn.locator('p[role=status]').last().textContent(), /^埼玉県: 3 places, reported \d{1,2} [A-Z][a-z]{2}, 15:00\. 1 could not be found on the map\.$/);
       assert.deepEqual(reportsSince(), { listings: 2, places: 2, searches: 1, reverse: 1 });
+      assert.deepEqual(requests.seasons, { spots: seasonsBefore.spots + 1, dates: seasonsBefore.dates + 1 });
+      assert.equal(await autumn.locator('input[type=date]').count(), 0, 'the reports are only for today');
+      assert.equal(await autumn.locator('li svg.maple-leaf').count(), 5);
+      assert.deepEqual(
+        await strava.evaluate(() => {
+          const map = window.strava.maps.getMap();
+          return [map.getLayer('route-planner-autumn-reports').type, ['green', 'turning', 'peak', 'fading', 'fallen'].every((id) => map.hasImage(`autumn-leaf-${id}`))];
+        }),
+        ['symbol', true],
+      );
       assert.match((await autumn.locator('.credit').allTextContents()).join(' '), /tenki\.jp（日本気象協会）[\s\S]*国土地理院 住所検索/);
       // The mouse over a place says what it reported. The place is under the open panel: close that first.
       {
@@ -837,8 +818,8 @@ try {
       const ours = state.layers.filter((id) => id.startsWith('route-planner-'));
       assert.equal(ours[0], 'route-planner-rain');
       assert.equal(ours.at(-1), 'route-planner-shops');
-      // The reports over the estimates they stand beside.
-      assert.deepEqual(ours.slice(-5, -1), ['route-planner-blossom', 'route-planner-autumn', 'route-planner-autumn-reports-halo', 'route-planner-autumn-reports']);
+      // The leaves over the blossom dots.
+      assert.deepEqual(ours.slice(-3, -1), ['route-planner-blossom', 'route-planner-autumn-reports']);
       assert.match(state.rainTiles, new RegExp(`^routeplanner://rain/\\d{14}/${jmaTime(rainNow)}/`));
       const slider = panel.getByLabel('Rain picture time');
       await slider.fill(await slider.getAttribute('max'));
@@ -907,8 +888,8 @@ try {
         const s = await onMap();
         return s && s.shops > 0 && s.roads > 0 && s.blossom > 0 && s.autumn > 0 && s.rainTiles;
       }, 'the layers did not come back after a reload');
-      // The reports too (the autumn day is today again), from what was kept: tenki.jp is asked nothing.
-      await until(async () => (await onMap())?.reports === 2, 'the reports did not come back after a reload');
+      // The reports come back from what was kept: tenki.jp is asked nothing.
+      assert.equal((await onMap()).autumn, 2);
       assert.deepEqual(reportsSince(), { listings: 2, places: 2, searches: 1, reverse: 1 });
 
       // Switched off, they leave the map.
@@ -920,15 +901,14 @@ try {
       await panel.getByLabel('Autumn colours').uncheck();
       await until(async () => !(await onMap()).layers.some((id) => id.startsWith('route-planner-')), 'the layers stayed on the map');
 
-      // Someone who had the old single "seasons" layer on gets both.
+      // Someone who had the old single "seasons" layer on gets the blossom;
+      // autumn colours, which now read tenki.jp, wait to be asked for.
       await worker.evaluate(() => chrome.storage.local.set({ stravaLayers: { seasons: true, open: true } }));
       await strava.reload();
-      await until(async () => {
-        const s = await onMap();
-        return s && s.blossom > 0 && s.autumn > 0;
-      }, 'the old seasons choice did not switch both layers on');
+      await until(async () => (await onMap())?.blossom > 0, 'the old seasons choice did not switch the blossom on');
+      assert.equal((await onMap()).autumn, -1);
+      assert.equal(await panel.getByLabel('Autumn colours').isChecked(), false);
       await panel.getByLabel('Cherry blossom').uncheck();
-      await panel.getByLabel('Autumn colours').uncheck();
       await until(async () => !(await onMap()).layers.some((id) => id.startsWith('route-planner-')), 'the layers stayed on the map');
 
       // The page cannot use the extension to fetch other files.

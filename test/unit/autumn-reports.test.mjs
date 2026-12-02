@@ -25,6 +25,8 @@ import {
   reportFeatures,
   reportsFetchAllowed,
   reportsLayers,
+  reportLeaves,
+  leafImageName,
 } from '../../extension/lib/autumn-reports.js';
 import { LISTING_FRESH_MS, PAGE_PAUSE_MS, createAutumnReports } from '../../extension/lib/autumn-reports-loader.js';
 
@@ -207,8 +209,13 @@ test('reports become map features and words', () => {
   const { features } = reportFeatures(spots);
   // A place not yet found on the map is not drawn.
   assert.deepEqual(features.map((feature) => [feature.properties.id, feature.geometry.coordinates]), [['1', [139.24, 35.62]]]);
-  assert.equal(features[0].properties.color, REPORT_STATUSES[3].color);
-  assert.deepEqual(reportsLayers('reports', 'source').map((layer) => layer.id), ['reports-halo', 'reports']);
+  assert.equal(features[0].properties.status, 'fading');
+  // A maple leaf for each place, in its state's colour: one picture for each state.
+  const layers = reportsLayers('reports', 'source');
+  assert.deepEqual(layers.map((layer) => [layer.id, layer.type]), [['reports', 'symbol']]);
+  assert.deepEqual(layers[0].layout['icon-image'], ['concat', 'autumn-leaf-', ['get', 'status']]);
+  assert.deepEqual(reportLeaves().map((leaf) => leaf.name), REPORT_STATUSES.map((status) => leafImageName(status.id)));
+  assert.equal(reportLeaves()[3].color, REPORT_STATUSES[3].color);
   assert.deepEqual(describeReport(spots[0], { issued: Date.parse('2026-12-01T06:00:00Z'), read: Date.parse('2026-12-01T16:00:00Z') }), {
     title: '高尾山',
     city: '八王子市',

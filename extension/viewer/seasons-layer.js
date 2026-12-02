@@ -1,5 +1,6 @@
-// The blossom and autumn colours layers on the page and the map: each one's
-// switch, the day it shows, its dots and the details of a clicked spot. Which trees there are, how
+// The blossom layer on the page and the map: its switch, the day it shows,
+// its dots and the details of a clicked spot. (Autumn colours are in
+// reports-layer.js.) Which trees there are, how
 // their dates are worked out and what a spot looks like on a day lives in
 // seasons.js.
 
@@ -149,9 +150,9 @@ export function seasonPopupContent(spot) {
 }
 
 /**
- * Wire up the blossom and autumn colours switches. Nothing is downloaded
- * until one of them is first switched on; then the two data files for all of
- * Japan are downloaded once, for both.
+ * Wire up the switches of the layers in SEASON_LAYERS (now only blossom).
+ * Nothing is downloaded until one of them is first switched on; then the two
+ * data files for all of Japan are downloaded once, for all.
  *
  * @param {Promise<import('../vendor/maplibre/maplibre-gl.mjs').Map>} mapReady resolves once the style has loaded
  * @param {{toast: (message: string) => void, onChange?: () => void}} options
@@ -159,7 +160,7 @@ export function seasonPopupContent(spot) {
  *     day, so that a popup about a spot can be closed
  * @returns {{at: (map: object, point: {x: number, y: number}) => object|null, layer: (id: string) => object}}
  *     `at` gives the spot drawn at a place on the screen, described for the
- *     popup; `layer` gives one of the two layers, to ask whether it is
+ *     popup; `layer` gives one of the layers, to ask whether it is
  *     showing today (`showsToday`) and to hear when that changes (`listen`)
  */
 export function initSeasons(mapReady, options) {
@@ -196,7 +197,8 @@ export function initSeasons(mapReady, options) {
     return loading;
   };
 
-  // Up to version 0.9 the two were one layer, "Seasons".
+  // Up to version 0.9 blossom and autumn colours were one layer, "Seasons".
+  // Autumn is left off: it now reads tenki.jp, which should only start when asked for.
   if (setting.get('seasons') === 'on') for (const layer of SEASON_LAYERS) setting.set(layer.id, 'on');
   setting.set('seasons', null);
 
@@ -215,7 +217,7 @@ export function initSeasons(mapReady, options) {
   };
 }
 
-/** One of the two layers: its switch, its legend, its day and its dots. */
+/** One of the layers: its switch, its legend, its day and its dots. */
 function initSeasonLayer(layer, mapReady, load, { toast, onChange = () => {} }) {
   const SOURCE = `seasons-${layer.id}`;
   const LAYER = `seasons-${layer.id}`;
