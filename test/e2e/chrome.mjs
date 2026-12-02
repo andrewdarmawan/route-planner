@@ -269,9 +269,18 @@ try {
       assert.match(await page.locator('.maplibregl-ctrl-attrib').innerText(), /国土交通省/);
       await sleep(500);
       await page.screenshot({ path: join(artifacts, 'chrome-viewer-traffic.png') });
+      // The roads' colour can be chosen, and is kept.
+      const firstSwatch = () => page.evaluate(() => getComputedStyle(document.querySelector('#legend-list li .swatch i')).borderTopColor);
+      assert.equal(await firstSwatch(), 'rgb(245, 154, 200)');
+      await page.getByRole('button', { name: 'Brown' }).click();
+      assert.equal(await firstSwatch(), 'rgb(226, 189, 140)');
+      assert.equal(await page.evaluate(() => localStorage.getItem('traffic-colour')), 'brown');
+      await sleep(500);
+      assert.ok(Number(await data(page, 'trafficRoads')) > 0);
     } finally {
       await page.evaluate(() => {
         localStorage.removeItem('traffic-url');
+        localStorage.removeItem('traffic-colour');
         localStorage.removeItem('traffic');
       });
     }
@@ -752,10 +761,32 @@ try {
       const roadPaint = () =>
         strava.evaluate(() => {
           const map = window.strava.maps.getMap();
-          return { opacity: map.getPaintProperty('route-planner-traffic-roads', 'line-opacity'), offset: map.getPaintProperty('route-planner-traffic-roads', 'line-offset') };
+          return {
+            opacity: map.getPaintProperty('route-planner-traffic-roads', 'line-opacity'),
+            offset: map.getPaintProperty('route-planner-traffic-roads', 'line-offset'),
+            dashes: map.getPaintProperty('route-planner-traffic-roads', 'line-dasharray'),
+            colour: JSON.stringify(map.getPaintProperty('route-planner-traffic-roads', 'line-color')),
+            pair: map.getLayoutProperty('route-planner-traffic-roads-pair', 'visibility'),
+          };
         });
+      // Round dots down the road's middle at first, in pink.
       assert.equal((await roadPaint()).opacity, 0.7);
+      assert.equal((await roadPaint()).dashes?.[0], 0);
+      assert.equal((await roadPaint()).pair, 'none');
+      assert.match((await roadPaint()).colour, /#b8166f/);
+      // A pair of lines beside the road, as before, when asked for.
+      await panel.getByLabel('Draw traffic as').selectOption('pair');
+      await until(async () => (await roadPaint()).pair === 'visible', 'the look did not change to a pair of lines');
       assert.ok((await roadPaint()).offset);
+      assert.equal((await roadPaint()).dashes, undefined);
+      // Another colour, on the map and in the legend.
+      await panel.getByRole('button', { name: 'Green' }).click();
+      await until(async () => /#237a2b/.test((await roadPaint()).colour), 'the colour buttons did not change the lines');
+      assert.equal(await panel.getByRole('button', { name: 'Green' }).getAttribute('aria-pressed'), 'true');
+      // Both kept for next time.
+      const kept = await worker.evaluate(() => chrome.storage.local.get('stravaLayers'));
+      assert.equal(kept.stravaLayers.trafficLook, 'pair');
+      assert.equal(kept.stravaLayers.trafficColour, 'green');
       await panel.getByLabel('Traffic line strength').fill('40');
       await until(async () => (await roadPaint()).opacity === 0.4, 'the strength slider did not change the lines');
       await until(async () => (await onMap())?.roads > 0, 'the roads did not come back after the strength changed');

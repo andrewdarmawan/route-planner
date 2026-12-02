@@ -381,6 +381,14 @@ try {
         await driver.sleep(1000);
         await screenshot('viewer-traffic');
 
+        // The roads' colour can be chosen, and is kept.
+        await driver.findElement(By.css('#traffic-colours button[data-colour="green"]')).click();
+        assert.equal(await driver.executeScript("return localStorage.getItem('traffic-colour')"), 'green');
+        assert.equal(
+          await driver.executeScript("return getComputedStyle(document.querySelector('#legend-list li .swatch i')).borderTopColor"),
+          'rgb(158, 217, 154)',
+        );
+
         // Switched on, it stays on for the next route.
         await driver.navigate().refresh();
         await driver.wait(until.elementLocated(By.css('body[data-traffic="on"]')), 10000);
@@ -392,7 +400,7 @@ try {
       assert.equal(await driver.findElement(By.id('legend')).isDisplayed(), false);
       assert.doesNotMatch(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /国土交通省/);
     } finally {
-      await driver.executeScript("localStorage.removeItem('traffic-url'); localStorage.removeItem('traffic');");
+      await driver.executeScript("localStorage.removeItem('traffic-url'); localStorage.removeItem('traffic'); localStorage.removeItem('traffic-colour');");
     }
     await closeTabAndReturn(siteHandle);
   });

@@ -52,14 +52,18 @@ import { SHOPS_MIN_ZOOM, drawBadge, iconName, shopsLayer } from '../../viewer/sh
 import { SHOPS_ATTRIBUTION, describeShop, readShops, shopBadges, shopsDataDate } from '../../viewer/shops.js';
 import {
   TRAFFIC_ATTRIBUTION,
-  TRAFFIC_CLASSES,
   TRAFFIC_BESIDE_HIT_LAYERS,
+  TRAFFIC_COLOURS,
+  TRAFFIC_DEFAULT_LOOK,
+  TRAFFIC_LOOKS,
   TRAFFIC_MIN_ZOOM,
   TRAFFIC_MOTORWAY,
   TRAFFIC_NO_COUNT,
   TRAFFIC_SOURCE_ID,
   describeRoad,
   trafficBesideLayers,
+  trafficClasses,
+  trafficColour,
 } from '../../viewer/traffic.js';
 
 const ext = globalThis.browser ?? globalThis.chrome;
@@ -236,7 +240,14 @@ export async function startLayers({ pmtiles }) {
     .rain-label { font-size: 12px; font-variant-numeric: tabular-nums; }
     .rain-label.forecast { color: #0041ff; }
     .strength { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: #5f666d; }
-    .strength input { flex: 1; min-width: 0; accent-color: #7a29a8; }
+    .strength input { flex: 1; min-width: 0; accent-color: var(--traffic, #b8166f); }
+    .strength select { flex: 1; min-width: 0; font: inherit; font-size: 12px; }
+    .line.dots { border-top-style: dotted; border-top-width: 4px; }
+    .colours { display: flex; gap: 6px; margin-top: 6px; align-items: center; font-size: 12px; color: #5f666d; }
+    .colours span { margin-right: 2px; }
+    .colours button { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 2px solid #fff;
+      box-shadow: 0 0 0 1px #c8ccd0; }
+    .colours button[aria-pressed=true] { box-shadow: 0 0 0 2px #1d1f21; }
     .credit { color: #5f666d; font-size: 11px; margin: 6px 0 0; }
     .credit a { color: inherit; }
     .tip { position: fixed; z-index: 1001; pointer-events: none; max-width: 260px; background: #fff; border-radius: 6px;
@@ -285,7 +296,7 @@ export async function startLayers({ pmtiles }) {
     return { section, toggle, detail, hint, problem };
   }
 
-  // Traffic legend.
+  // Traffic legend, and how and in which colour the roads are drawn.
   const traffic = layerSection('traffic', 'Road traffic');
   // How strongly the traffic lines are drawn over Strava's map.
   const trafficStrength = element('input');
@@ -295,21 +306,57 @@ export async function startLayers({ pmtiles }) {
   trafficStrength.step = '5';
   trafficStrength.value = String(Math.round((Number(choices.trafficStrength) || 0.7) * 100));
   trafficStrength.setAttribute('aria-label', 'Traffic line strength');
+  const trafficLook = element('select');
+  trafficLook.setAttribute('aria-label', 'Draw traffic as');
+  for (const look of TRAFFIC_LOOKS) {
+    const option = element('option', null, look.label);
+    option.value = look.id;
+    trafficLook.append(option);
+  }
+  trafficLook.value = TRAFFIC_LOOKS.some((l) => l.id === choices.trafficLook) ? choices.trafficLook : TRAFFIC_DEFAULT_LOOK;
+  const trafficColours = element('div', 'colours');
+  trafficColours.setAttribute('role', 'group');
+  trafficColours.setAttribute('aria-label', 'Traffic colour');
+  trafficColours.append(element('span', null, 'Colour'));
+  for (const colour of TRAFFIC_COLOURS) {
+    const button = element('button');
+    button.type = 'button';
+    button.title = colour.label;
+    button.setAttribute('aria-label', colour.label);
+    button.dataset.colour = colour.id;
+    button.style.background = colour.ramp[2];
+    trafficColours.append(button);
+  }
+  const trafficLines = element('ul', 'lines');
+  /** The legend and the controls, in the chosen colour and look. */
+  function drawTrafficLegend() {
+    const colour = trafficColour(choices.trafficColour);
+    panel.style.setProperty('--traffic', colour.ramp[2]);
+    for (const button of trafficColours.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.colour === colour.id));
+    const dotted = trafficLook.value !== 'pair';
+    trafficLines.replaceChildren(
+      ...[...trafficClasses(colour.id), TRAFFIC_NO_COUNT, TRAFFIC_MOTORWAY].map((c) => {
+        const row = element('li');
+        const line = element('span', c !== TRAFFIC_MOTORWAY && dotted ? 'line dots' : 'line');
+        line.style.borderTopColor = c.color;
+        if (c === TRAFFIC_MOTORWAY) line.style.borderTopStyle = 'dashed';
+        row.append(line, element('span', null, c === TRAFFIC_NO_COUNT ? 'No count' : c === TRAFFIC_MOTORWAY ? 'Expressway' : c.label));
+        return row;
+      }),
+    );
+  }
   {
-    const list = element('ul', 'lines');
-    for (const c of [...TRAFFIC_CLASSES, TRAFFIC_NO_COUNT, TRAFFIC_MOTORWAY]) {
-      const row = element('li');
-      const line = element('span', 'line');
-      line.style.borderTopColor = c.color;
-      if (c === TRAFFIC_MOTORWAY) line.style.borderTopStyle = 'dashed';
-      row.append(line, element('span', null, c === TRAFFIC_NO_COUNT ? 'No count' : c === TRAFFIC_MOTORWAY ? 'Expressway' : c.label));
-      list.append(row);
-    }
-    traffic.detail.prepend(element('p', 'note', 'Vehicles a day (2021 census), drawn as a pair of lines, one each side of the road, so the road, your route and the heatmap stay in sight. Bicycles are not allowed on expressways.'), list);
+    traffic.detail.prepend(
+      element('p', 'note', 'Vehicles a day (2021 census), drawn see-through so the road, your route and the heatmap stay in sight. Bicycles are not allowed on expressways.'),
+      trafficLines,
+    );
+    const look = element('label', 'strength');
+    look.append('Draw as', trafficLook);
     const row = element('label', 'strength');
     row.append('Strength', trafficStrength);
-    list.after(row);
+    trafficLines.after(look, row, trafficColours);
     traffic.detail.append(credit(TRAFFIC_ATTRIBUTION));
+    drawTrafficLegend();
   }
 
   // Rain slider and scale.
@@ -503,7 +550,7 @@ export async function startLayers({ pmtiles }) {
   }
 
   function sendTrafficLayers() {
-    onMap.traffic = forStravaMap(trafficBesideLayers({ opacity: Number(trafficStrength.value) / 100 }), { [TRAFFIC_SOURCE_ID]: SOURCES.traffic });
+    onMap.traffic = forStravaMap(trafficBesideLayers({ opacity: Number(trafficStrength.value) / 100, look: trafficLook.value, colour: choices.trafficColour }), { [TRAFFIC_SOURCE_ID]: SOURCES.traffic });
   }
   trafficStrength.addEventListener('input', () => {
     choices.trafficStrength = Number(trafficStrength.value) / 100;
@@ -512,6 +559,23 @@ export async function startLayers({ pmtiles }) {
     sendLayers();
   });
   trafficStrength.addEventListener('change', saveChoices);
+  const redrawTraffic = () => {
+    drawTrafficLegend();
+    saveChoices();
+    if (!onMap.traffic.length) return;
+    sendTrafficLayers();
+    sendLayers();
+  };
+  trafficLook.addEventListener('change', () => {
+    choices.trafficLook = trafficLook.value;
+    redrawTraffic();
+  });
+  trafficColours.addEventListener('click', (event) => {
+    const colour = event.target.closest?.('button')?.dataset.colour;
+    if (!colour) return;
+    choices.trafficColour = colour;
+    redrawTraffic();
+  });
 
   async function trafficTile({ z, x, y }) {
     if (!trafficReader) return new ArrayBuffer(0);

@@ -213,14 +213,17 @@ test('the credit names the source, its licence and who processed it', () => {
   for (const l of style.layers) assert.equal(l.minzoom, TRAFFIC_MIN_ZOOM);
 });
 
-test('the roads drawn over another map are thin, see-through and beside the road', async () => {
+test('the roads drawn over another map as lines are thin, see-through and beside the road', async () => {
   const { trafficBesideLayers, TRAFFIC_BESIDE_HIT_LAYERS } = await import('../../extension/viewer/traffic.js');
-  const layers = trafficBesideLayers({ opacity: 0.5 });
+  const layers = trafficBesideLayers({ opacity: 0.5, look: 'pair' });
   assert.deepEqual(layers.map((l) => l.id).sort(), [...TRAFFIC_BESIDE_HIT_LAYERS].sort());
   for (const layer of layers) {
     assert.equal(layer.paint['line-opacity'], 0.5);
     assert.equal(layer.paint['line-offset'][0], 'interpolate');
   }
+  for (const layer of layers) assert.equal(layer.layout.visibility, 'visible');
+  assert.equal(layers.find((l) => l.id === 'traffic-roads').layout['line-cap'], 'butt');
+  assert.equal(layers.find((l) => l.id === 'traffic-roads').paint['line-dasharray'], undefined);
   assert.equal(trafficBesideLayers({ opacity: 5 })[0].paint['line-opacity'], 1);
   assert.equal(trafficBesideLayers({ opacity: 0 })[0].paint['line-opacity'], 0.2);
   assert.equal(trafficBesideLayers()[0].paint['line-opacity'], 0.7);
@@ -239,4 +242,72 @@ test('the roads drawn over another map are thin, see-through and beside the road
   // Zoomed out, one line down the middle: no offset, and no second line.
   assert.equal(evaluate(roads.paint['line-offset'], 'number', { [TRAFFIC_FIELDS.vehicles]: 20000 }, 10), 0);
   for (const id of ['traffic-roads-pair', 'traffic-motorway-pair']) assert.equal(layers.find((l) => l.id === id).minzoom, 12);
+});
+
+test('over another map the roads are round dots down the middle unless asked otherwise', async () => {
+  const { trafficBesideLayers, TRAFFIC_BESIDE_HIT_LAYERS, TRAFFIC_LOOKS } = await import('../../extension/viewer/traffic.js');
+  assert.deepEqual(TRAFFIC_LOOKS.map((l) => l.id), ['dots', 'dot-pair', 'pair']);
+  for (const options of [{}, { look: 'dots' }, { look: 'nonsense' }]) {
+    const layers = trafficBesideLayers(options);
+    assert.deepEqual(layers.map((l) => l.id).sort(), [...TRAFFIC_BESIDE_HIT_LAYERS].sort());
+    assert.deepEqual(validateStyleMin({ ...style, layers }).map((e) => e.message), []);
+    const roads = layers.find((l) => l.id === 'traffic-roads');
+    // Dashes of no length with round ends are dots, with room between them.
+    assert.equal(roads.layout['line-cap'], 'round');
+    assert.equal(roads.paint['line-dasharray'][0], 0);
+    assert.ok(roads.paint['line-dasharray'][1] >= 2);
+    assert.equal(roads.paint['line-offset'], 0);
+    assert.equal(roads.layout.visibility, 'visible');
+    // One line of dots only: the other side is never drawn.
+    for (const id of ['traffic-roads-pair', 'traffic-motorway-pair']) assert.equal(layers.find((l) => l.id === id).layout.visibility, 'none');
+    // Expressways stay dashes, so they read apart from the dots.
+    assert.deepEqual(layers.find((l) => l.id === 'traffic-motorway').paint['line-dasharray'], [2, 1.5]);
+    // The dots go on growing past zoom 15 instead of staying specks.
+    const at = (zoom) => evaluate(roads.paint['line-width'], 'number', { [TRAFFIC_FIELDS.vehicles]: 3000 }, zoom);
+    assert.ok(at(17) > at(15) * 1.4, `${at(15)} ${at(17)}`);
+  }
+});
+
+test('a dotted pair sits beside the road like the lines, with dots', async () => {
+  const { trafficBesideLayers } = await import('../../extension/viewer/traffic.js');
+  const layers = trafficBesideLayers({ look: 'dot-pair' });
+  assert.deepEqual(validateStyleMin({ ...style, layers }).map((e) => e.message), []);
+  const roads = layers.find((l) => l.id === 'traffic-roads');
+  const pair = layers.find((l) => l.id === 'traffic-roads-pair');
+  assert.equal(pair.layout.visibility, 'visible');
+  assert.equal(pair.minzoom, 12);
+  assert.equal(roads.layout['line-cap'], 'round');
+  assert.equal(roads.paint['line-dasharray'][0], 0);
+  for (const zoom of [13, 15, 17]) {
+    // Each line of dots is clear of the road's middle: its offset is more than half a dot.
+    const props = { [TRAFFIC_FIELDS.vehicles]: 20000 };
+    const offset = evaluate(roads.paint['line-offset'], 'number', props, zoom);
+    const width = evaluate(roads.paint['line-width'], 'number', props, zoom);
+    assert.ok(offset > width / 2 + 2, `zoom ${zoom}: ${offset} ${width}`);
+    assert.equal(evaluate(pair.paint['line-offset'], 'number', props, zoom), -offset);
+  }
+});
+
+test('the traffic colour can be chosen, the same on the map and in the legend', async () => {
+  const { TRAFFIC_COLOURS, TRAFFIC_DEFAULT_COLOUR, trafficBesideLayers, trafficClasses, trafficColour } = await import('../../extension/viewer/traffic.js');
+  assert.equal(TRAFFIC_DEFAULT_COLOUR, 'pink');
+  assert.equal(trafficColour('nonsense').id, 'pink');
+  assert.equal(trafficColour(undefined).id, 'pink');
+  assert.deepEqual(TRAFFIC_CLASSES, trafficClasses('pink'));
+  const ids = new Set();
+  for (const colour of TRAFFIC_COLOURS) {
+    assert.equal(colour.ramp.length, TRAFFIC_CLASSES.length);
+    ids.add(colour.id);
+    const classes = trafficClasses(colour.id);
+    for (const layers of [trafficLayers({ colour: colour.id }), trafficBesideLayers({ colour: colour.id })]) {
+      const roads = layers.find((l) => l.id === 'traffic-roads');
+      for (const [i, c] of classes.entries()) {
+        const drawn = evaluate(roads.paint['line-color'], 'color', { [TRAFFIC_FIELDS.vehicles]: c.from + 1 }).toString();
+        assert.equal(drawn, css(colour.ramp[i]), `${colour.id} ${c.id}`);
+      }
+    }
+  }
+  assert.equal(ids.size, TRAFFIC_COLOURS.length);
+  // The old colour is still offered.
+  assert.deepEqual(trafficClasses('purple').map((c) => c.color), ['#c586e0', '#a14fce', '#7a29a8', '#48106a']);
 });

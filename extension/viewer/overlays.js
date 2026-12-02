@@ -16,7 +16,7 @@ import { initShops, shopPopupContent } from './shops-layer.js';
 import { googleMapsUrl, googleZoom } from '../lib/google-maps.js';
 import { streetViewUrl } from './streetview.js';
 import {
-  TRAFFIC_CLASSES,
+  TRAFFIC_COLOURS,
   TRAFFIC_HIT_LAYERS,
   TRAFFIC_MIN_ZOOM,
   TRAFFIC_MOTORWAY,
@@ -24,6 +24,8 @@ import {
   TRAFFIC_SOURCE_ID,
   TRAFFIC_TILES_URL,
   describeRoad,
+  trafficClasses,
+  trafficColour,
   trafficLayers,
   trafficSource,
 } from './traffic.js';
@@ -46,13 +48,32 @@ function legendRow({ color, width, label, note }, { dashed = false } = {}) {
   return row;
 }
 
-function buildLegend() {
+function buildLegend(colour) {
   const list = $('legend-list');
   list.replaceChildren(
-    ...TRAFFIC_CLASSES.map((c) => legendRow(c)),
+    ...trafficClasses(colour).map((c) => legendRow(c)),
     legendRow(TRAFFIC_NO_COUNT),
     legendRow(TRAFFIC_MOTORWAY, { dashed: true }),
   );
+  for (const button of $('traffic-colours').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.colour === trafficColour(colour).id));
+  }
+}
+
+/** The buttons that choose the roads' colour, under the legend. */
+function buildColourButtons(onPick) {
+  const box = $('traffic-colours');
+  box.replaceChildren(element('span', null, 'Colour'));
+  for (const colour of TRAFFIC_COLOURS) {
+    const button = element('button');
+    button.type = 'button';
+    button.title = colour.label;
+    button.setAttribute('aria-label', colour.label);
+    button.dataset.colour = colour.id;
+    button.style.background = colour.ramp[2];
+    button.addEventListener('click', () => onPick(colour.id));
+    box.append(button);
+  }
 }
 
 // ------------------------------------------------------------- road details
@@ -127,7 +148,18 @@ const googleMapsLink = (lngLat, zoom) =>
 export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, below = 'route-casing' }) {
   const toggle = $('traffic-toggle');
   const zoomHint = $('traffic-zoom-hint');
-  buildLegend();
+  // The roads' colour, kept between visits.
+  let colour = trafficColour(setting.get('traffic-colour')).id;
+  buildColourButtons(async (id) => {
+    colour = id;
+    setting.set('traffic-colour', id);
+    buildLegend(colour);
+    const map = await mapReady;
+    if (!onMap(map)) return;
+    const roads = trafficLayers({ colour }).find((layer) => layer.id === 'traffic-roads');
+    map.setPaintProperty('traffic-roads', 'line-color', roads.paint['line-color']);
+  });
+  buildLegend(colour);
   initRain(mapReady, { toast });
   const shops = initShops(mapReady, {
     toast,
@@ -166,7 +198,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
 
     map.addSource(TRAFFIC_SOURCE_ID, trafficSource(url));
     const before = map.getLayer(below) ? below : undefined;
-    for (const layer of trafficLayers()) map.addLayer(layer, before);
+    for (const layer of trafficLayers({ colour })) map.addLayer(layer, before);
   }
 
   function removeLayers(map) {
