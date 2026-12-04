@@ -15,6 +15,7 @@ import { RAIN_BASE_URL } from '../viewer/rain.js';
 import { SEASONS_DATES_URL, SEASONS_SPOTS_URL } from '../viewer/seasons.js';
 import { SHOPS_DATA_URL } from '../viewer/shops.js';
 import { TRAFFIC_TILES_URL } from '../viewer/traffic.js';
+import { fetchRange } from './range-fetch.js';
 
 /** The address scheme the map asks the content script for tiles with. */
 export const LAYER_PROTOCOL = 'routeplanner';
@@ -141,14 +142,16 @@ export async function fetchLayerData(message, readStorage) {
   const { [LAYER_URLS_KEY]: stored } = await readStorage(LAYER_URLS_KEY);
   const { url, offset, length, fresh } = message ?? {};
   if (!layerFetchAllowed(url, layerUrls(stored))) throw new Error('Not an address the layers use');
-  const headers = {};
   if (offset !== undefined) {
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 1 || length > MAX_LAYER_BYTES) {
       throw new Error('Bad byte range');
     }
-    headers.Range = `bytes=${offset}-${offset + length - 1}`;
+    // Part of the traffic tiles file: asked for again when the server sends
+    // the whole file instead, or fails (see range-fetch.js).
+    const part = await fetchRange(url, offset, length);
+    return { status: 206, data: toBase64(part.data), etag: part.etag };
   }
-  const response = await fetch(url, { headers, credentials: 'omit', cache: fresh ? 'no-store' : 'default', referrerPolicy: 'no-referrer' });
+  const response = await fetch(url, { credentials: 'omit', cache: fresh ? 'no-store' : 'default', referrerPolicy: 'no-referrer' });
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength > MAX_LAYER_BYTES) throw new Error('Answer too large');
   return { status: response.status, data: toBase64(bytes), etag: response.headers.get('etag') };

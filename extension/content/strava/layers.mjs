@@ -33,6 +33,7 @@ import { REPORT_STATUSES, REPORTS_ATTRIBUTION, REPORTS_MIN_ZOOM, describeReading
 import { drawMapleLeaf, mapleLeafIcon } from '../../lib/maple-leaf.js';
 import { REPORTS_STORE_KEY, createAutumnReports } from '../../lib/autumn-reports-loader.js';
 import { googleMapsUrl, googleZoom } from '../../lib/google-maps.js';
+import { forgetfulCache } from '../../lib/range-fetch.js';
 import { streetViewUrl } from '../../viewer/streetview.js';
 import {
   RAIN_ATTRIBUTION,
@@ -547,7 +548,8 @@ export async function startLayers({ pmtiles }) {
   async function startTraffic() {
     if (!pmtiles) throw new Error('The PMTiles reader did not load');
     // A new reader each time: one remembers a failed first request for as long as it lives.
-    trafficReader = new pmtiles.PMTiles(new BackgroundSource(urls.traffic));
+    // Its cache forgets failed reads, so one failure does not blank an area for good.
+    trafficReader = new pmtiles.PMTiles(new BackgroundSource(urls.traffic), forgetfulCache(pmtiles));
     const header = await trafficReader.getHeader();
     sendSource(SOURCES.traffic, {
       type: 'vector',

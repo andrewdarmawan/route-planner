@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Route planner tools",
   "short_name": "Route tools",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Opens downloaded GPX files on a map, with distance, climbing and an elevation profile, and sends them on to Strava's route builder.",
   "icons": {
     "48": "icons/icon.svg",
@@ -113,6 +113,7 @@
         "viewer/credits.js",
         "viewer/streetview.js",
         "lib/google-maps.js",
+        "lib/range-fetch.js",
         "viewer/dom.js",
         "viewer/traffic.js"
       ],
