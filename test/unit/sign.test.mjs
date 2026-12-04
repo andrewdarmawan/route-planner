@@ -30,3 +30,13 @@ test('falls back to the Keychain entries', () => {
 test('missing credentials come back empty', () => {
   assert.deepEqual(findCredentials({}, noKeychain), { issuer: '', secret: '' });
 });
+
+test('Firefox looks for updates where the signing workflow writes them', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const manifest = JSON.parse(await readFile(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
+  const workflow = await readFile(new URL('../../.github/workflows/firefox-sign.yml', import.meta.url), 'utf8');
+  const { id, update_url: updateUrl } = manifest.browser_specific_settings.gecko;
+  assert.equal(updateUrl, 'https://raw.githubusercontent.com/andrewdarmawan/route-planner/data/firefox-updates.json');
+  assert.match(workflow, /> firefox-updates\.json/);
+  assert.match(id, /@/);
+});

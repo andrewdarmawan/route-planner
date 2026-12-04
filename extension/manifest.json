@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Route planner tools",
   "short_name": "Route tools",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Opens downloaded GPX files on a map, with distance, climbing and an elevation profile, and sends them on to Strava's route builder.",
   "icons": {
     "48": "icons/icon.svg",
@@ -12,6 +12,7 @@
     "gecko": {
       "id": "route-planner@andrewdarmawan.github.io",
       "strict_min_version": "142.0",
+      "update_url": "https://raw.githubusercontent.com/andrewdarmawan/route-planner/data/firefox-updates.json",
       "data_collection_permissions": {
         "required": [
           "none"

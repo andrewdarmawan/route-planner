@@ -1,0 +1,140 @@
+# Signs each new version of the Firefox add-on with Mozilla, so release
+# Firefox keeps it installed, and lets Firefox update itself to it.
+#
+# When a change to extension/ lands on main with a version number that has
+# not been signed yet, this job:
+#   1. sends the add-on to addons.mozilla.org as "unlisted" (signed, but never
+#      shown on the add-ons site), using the AMO_JWT_ISSUER and AMO_JWT_SECRET
+#      repository secrets
+#   2. puts the signed .xpi on a GitHub release named firefox-v<version>
+#   3. points firefox-updates.json on the `data` branch at it. The manifest's
+#      update_url reads that file, so an installed copy updates itself
+#      (Firefox checks about once a day, or at once from about:addons >
+#      gear menu > Check for Updates).
+#
+# A version that already has a release is skipped, so changes that do not
+# raise the version number do nothing. Without the two secrets it is skipped
+# with a note, not failed. It can also be started by hand from the Actions tab.
+
+name: Sign the Firefox add-on
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'extension/**'
+      - '.github/workflows/firefox-sign.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two signings at once: Mozilla refuses the same version twice.
+concurrency:
+  group: firefox-sign
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    # Mozilla's automatic checks usually take a few minutes; web-ext waits up to 15.
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+      version: ${{ steps.check.outputs.version }}
+      id: ${{ steps.check.outputs.id }}
+      hash: ${{ steps.release.outputs.hash }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: See whether this version needs signing
+        id: check
+        run: |
+          version="$(jq -r .version extension/manifest.json)"
+          id="$(jq -r .browser_specific_settings.gecko.id extension/manifest.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          if gh release view "firefox-v$version" > /dev/null 2>&1; then
+            echo "Version $version is already signed (release firefox-v$version). Nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "go=no" >> "$GITHUB_OUTPUT"
+          elif [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::notice::Not signed: add the AMO_JWT_ISSUER and AMO_JWT_SECRET repository secrets (see README, Keeping it installed)."
+            echo "Not signed: the AMO_JWT_ISSUER and AMO_JWT_SECRET secrets are not set." >> "$GITHUB_STEP_SUMMARY"
+            echo "go=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v5
+        if: steps.check.outputs.go == 'yes'
+        with:
+          node-version: 22
+
+      - name: Sign
+        if: steps.check.outputs.go == 'yes'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run sign
+          ls -l dist/*.xpi
+
+      - name: Put the signed add-on on a release
+        id: release
+        if: steps.check.outputs.go == 'yes'
+        run: |
+          set -euo pipefail
+          version="${{ steps.check.outputs.version }}"
+          file="route-planner-$version.xpi"
+          cp "$(ls dist/*.xpi | head -n 1)" "$file"
+          echo "hash=sha256:$(sha256sum "$file" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          gh release create "firefox-v$version" "$file" \
+            --target "$GITHUB_SHA" \
+            --title "Firefox add-on $version" \
+            --notes "Signed by Mozilla (unlisted). Open the .xpi in Firefox to install it. An installed copy updates itself to this version."
+          echo "Signed $version: ${{ github.server_url }}/${{ github.repository }}/releases/tag/firefox-v$version" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  update-file:
+    needs: sign
+    if: needs.sign.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # One at a time with shops-data.yml and seasons-dates.yml, which put their own files on the same branch.
+    concurrency:
+      group: data-branch
+      cancel-in-progress: false
+    steps:
+      - name: Point the update file at the new version
+        # The data branch is one commit that each job replaces. Files this job
+        # does not write are carried over as they are.
+        env:
+          TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.sign.outputs.version }}
+          ADDON_ID: ${{ needs.sign.outputs.id }}
+          HASH: ${{ needs.sign.outputs.hash }}
+        run: |
+          set -euo pipefail
+          link="${{ github.server_url }}/${{ github.repository }}/releases/download/firefox-v$VERSION/route-planner-$VERSION.xpi"
+          remote="https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          mkdir site
+          cd site
+          git init --quiet --initial-branch=data
+          if git ls-remote --exit-code --heads "$remote" data > /dev/null; then
+            git fetch --quiet --depth 1 "$remote" data
+            git archive FETCH_HEAD | tar -x
+          fi
+          jq -n --arg id "$ADDON_ID" --arg version "$VERSION" --arg link "$link" --arg hash "$HASH" \
+            '{addons: {($id): {updates: [{version: $version, update_link: $link, update_hash: $hash}]}}}' \
+            > firefox-updates.json
+          cat firefox-updates.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet --message "Firefox add-on $VERSION"
+          git push --force "$remote" data
