@@ -243,16 +243,30 @@ This has been tested in Chromium by the automated test, not yet by hand in Googl
 
 ## Keeping it installed
 
-Release Firefox only keeps signed extensions. Either route works:
+Release Firefox only keeps add-ons that Mozilla has signed. Signing is free, and as an *unlisted* add-on it is signed for you alone: it is never shown on addons.mozilla.org. Either route works:
 
-- **Sign it for yourself (recommended).** Create API credentials at <https://addons.mozilla.org/developers/addon/api/key/>, then run:
+- **Sign it for yourself (recommended).** You need Node.js (`brew install node`, or the installer from <https://nodejs.org>) and a free Mozilla account.
 
-  ```sh
-  npm install
-  WEB_EXT_API_KEY=your-issuer WEB_EXT_API_SECRET=your-secret npm run sign
-  ```
+  1. Open <https://addons.mozilla.org/developers/addon/api/key/>, accept the developer agreement if asked, and click **Generate new credentials**. It shows a **JWT issuer** (like `user:12345:678`) and a **JWT secret**.
+  2. On macOS, save both in the login Keychain once. Each command asks for the value, so it never lands in your shell history:
 
-  This submits the extension as *unlisted*, so it is signed but never shown on the add-ons site. Open the `.xpi` file it writes to `dist/` in Firefox to install it.
+     ```sh
+     security add-generic-password -U -a "$USER" -s route-planner-amo-issuer -w
+     security add-generic-password -U -a "$USER" -s route-planner-amo-secret -w
+     ```
+
+     Elsewhere, set `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` for the run instead.
+  3. In this folder, run:
+
+     ```sh
+     npm install
+     npm run sign
+     ```
+
+     Mozilla's automatic checks usually take a few minutes. The signed `.xpi` lands in `dist/`.
+  4. Open the `.xpi` in Firefox (**File > Open File…**, or drag it onto a Firefox window) and click **Add**. If the temporary copy from `about:debugging` is still loaded, remove it first.
+
+  To update later, pull the newer version and run `npm run sign` again, then open the new `.xpi`: Firefox replaces the installed copy and keeps your saved routes and settings. Each signed version must be new, so a version number that was signed before is refused; raise `version` in `extension/manifest.json` and `package.json` if you changed something yourself. The add-on's id (`route-planner@andrewdarmawan.github.io`) must stay the same, or Firefox treats it as a different add-on.
 
 - **Use Firefox Developer Edition.** Set `xpinstall.signatures.required` to `false` in `about:config`, run `npm run build`, and install the zip from `dist/` through `about:addons`.
 
