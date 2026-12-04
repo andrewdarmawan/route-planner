@@ -17,7 +17,7 @@ import {
   requestSaveRoute,
   setAutoOpen,
 } from '../lib/store.js';
-import { AUTO_OPEN_PERMISSIONS, hasPermissions, removePermissions, requestPermissions } from '../lib/permissions.js';
+import { AUTO_OPEN_PERMISSIONS, OSM_PERMISSIONS, hasPermissions, removePermissions, requestPermissions } from '../lib/permissions.js';
 import { OSM_ATTRIBUTION } from './credits.js';
 import { GpxError, analyse, decodeGpxBytes, gradientAt, markerIntervalKm, nearestOnRoute, parseGpx } from './gpx.js';
 import { initOverlays } from './overlays.js';
@@ -557,6 +557,45 @@ async function showEmpty(message, { download = null } = {}) {
   }
 }
 
+// ----------------------------------------------- OpenStreetMap's tile host
+
+/**
+ * Offer to allow OpenStreetMap's tile host when the browser has not granted
+ * it. Installing grants it, but Firefox does not when it updates a copy that
+ * already had access to all sites (it counts as covered), so giving all
+ * sites back can take it away. It can also be switched off in the browser's
+ * add-on settings. Without it, the tiles come back as "Access blocked".
+ *
+ * Firefox only, where the header is changed by webRequest, which needs the
+ * host. Chrome's rule applies either way, and Chrome reports the host as
+ * missing after all sites are given back, until it restarts.
+ */
+const osmAccessMatters = () => hasStorage && Boolean(ext?.permissions) && Boolean(ext?.webRequest);
+
+async function checkOsmAccess() {
+  if (!osmAccessMatters()) return;
+  const missing = !(await hasPermissions(OSM_PERMISSIONS));
+  $('osm-allow').hidden = !missing;
+  document.body.dataset.osmAccess = missing ? 'missing' : 'ok';
+}
+
+function wireOsmAccess() {
+  if (!osmAccessMatters()) return;
+  $('osm-allow-button').addEventListener('click', () => {
+    // Asked straight from the click, or the browser will not show the question.
+    requestPermissions(OSM_PERMISSIONS).then(async (granted) => {
+      await checkOsmAccess();
+      if (!granted) return;
+      // Tiles refused before are fetched again.
+      const source = (await state.mapReady)?.getSource('osm');
+      source?.setTiles([...SOURCES.osm.tiles]);
+    });
+  });
+  ext.permissions.onAdded?.addListener(checkOsmAccess);
+  ext.permissions.onRemoved?.addListener(checkOsmAccess);
+  checkOsmAccess();
+}
+
 // ------------------------------------------------------------------ set-up
 
 function wireUi() {
@@ -594,7 +633,9 @@ function wireUi() {
     const box = e.target;
     if (!box.checked) {
       document.body.dataset.autoOpen = 'off';
-      setAutoOpen(false).then(() => removePermissions(AUTO_OPEN_PERMISSIONS));
+      setAutoOpen(false)
+        .then(() => removePermissions(AUTO_OPEN_PERMISSIONS))
+        .then(checkOsmAccess);
       return;
     }
     // Asked straight from the click, or the browser will not show the question.
@@ -633,6 +674,7 @@ function wireUi() {
 
 async function start() {
   wireUi();
+  wireOsmAccess();
   state.profile = new ElevationProfile($('profile'), { onHover: setCursor });
 
   try {

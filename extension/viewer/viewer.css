@@ -360,6 +360,27 @@ button.primary {
   z-index: 11;
 }
 
+#osm-allow {
+  position: absolute;
+  left: 50%;
+  bottom: 40px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 2 * var(--gap)));
+  padding: 8px 8px 8px 14px;
+  border-radius: 8px;
+  background: var(--panel, #fff);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  z-index: 11;
+}
+
+#osm-allow[hidden] {
+  display: none;
+}
+
 /* Map markers */
 
 .marker-end,

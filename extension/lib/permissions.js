@@ -14,6 +14,9 @@
 
 import { ext } from './store.js';
 
+/** Asked for at install; the viewer offers to ask again if it goes missing (see viewer.js). */
+export const OSM_PERMISSIONS = Object.freeze({ origins: ['https://tile.openstreetmap.org/*'] });
+
 /** Opening GPX downloads automatically. */
 export const AUTO_OPEN_PERMISSIONS = Object.freeze({ permissions: ['downloads'], origins: ['<all_urls>'] });
 

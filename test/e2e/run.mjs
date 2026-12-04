@@ -920,6 +920,24 @@ try {
     await noNewTabAfter(click('direct'));
   });
 
+  await step('without all-sites access, the viewer offers to allow OpenStreetMap\'s tiles when that is missing', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    await driver.wait(until.elementLocated(By.css('body[data-osm-access="ok"]')), 10000, 'a fresh install should have the tile host');
+    const granted = () => driver.executeAsyncScript('const done = arguments[arguments.length - 1]; browser.permissions.getAll().then((p) => done(p.origins))');
+    assert.ok(!(await granted()).includes('<all_urls>'), 'unticking left all-sites access');
+    // As on a copy updated from 0.15.0, where Firefox never stored the tile host on its own.
+    await driver.executeAsyncScript('const done = arguments[arguments.length - 1]; browser.permissions.remove({origins: ["https://tile.openstreetmap.org/*"]}).then(() => done(), () => done())');
+    await driver.wait(until.elementLocated(By.css('body[data-osm-access="missing"]')), 5000, 'the missing host was not noticed');
+    const allow = await driver.findElement(By.id('osm-allow-button'));
+    await driver.wait(until.elementIsVisible(allow), 5000);
+    await allow.click();
+    await driver.wait(until.elementLocated(By.css('body[data-osm-access="ok"]')), 10000, 'the tile host was not granted again');
+    assert.ok((await granted()).includes('https://tile.openstreetmap.org/*'));
+    assert.equal(await driver.findElement(By.id('osm-allow')).isDisplayed(), false);
+    await closeTabAndReturn(siteHandle);
+  });
+
   await step('"Open in Strava" opens the route builder next to the viewer', async () => {
     await driver.switchTo().newWindow('tab');
     await driver.get(`${viewerOrigin}/viewer/index.html`);
