@@ -17,6 +17,7 @@ import {
   requestSaveRoute,
   setAutoOpen,
 } from '../lib/store.js';
+import { AUTO_OPEN_PERMISSIONS, hasPermissions, removePermissions, requestPermissions } from '../lib/permissions.js';
 import { OSM_ATTRIBUTION } from './credits.js';
 import { GpxError, analyse, decodeGpxBytes, gradientAt, markerIntervalKm, nearestOnRoute, parseGpx } from './gpx.js';
 import { initOverlays } from './overlays.js';
@@ -529,7 +530,10 @@ async function showEmpty(message, { download = null } = {}) {
   if (!hasStorage) return;
 
   $('auto-open-row').hidden = false;
-  $('auto-open').checked = await getAutoOpen();
+  $('auto-open-why').hidden = false;
+  // On only when it is switched on and the browser has granted what it needs.
+  $('auto-open').checked = (await getAutoOpen()) && (await hasPermissions(AUTO_OPEN_PERMISSIONS));
+  document.body.dataset.autoOpen = $('auto-open').checked ? 'on' : 'off';
 
   const recent = await listRecent();
   $('recent').hidden = recent.length === 0;
@@ -586,7 +590,21 @@ function wireUi() {
 
   $('show-file').addEventListener('click', showDownload);
   $('empty-show').addEventListener('click', showDownload);
-  $('auto-open').addEventListener('change', (e) => setAutoOpen(e.target.checked));
+  $('auto-open').addEventListener('change', (e) => {
+    const box = e.target;
+    if (!box.checked) {
+      document.body.dataset.autoOpen = 'off';
+      setAutoOpen(false).then(() => removePermissions(AUTO_OPEN_PERMISSIONS));
+      return;
+    }
+    // Asked straight from the click, or the browser will not show the question.
+    requestPermissions(AUTO_OPEN_PERMISSIONS).then(async (granted) => {
+      box.checked = granted;
+      if (granted) await setAutoOpen(true);
+      else toast('Automatic opening needs those permissions. Files can still be dropped in or chosen.');
+      document.body.dataset.autoOpen = granted ? 'on' : 'off';
+    });
+  });
 
   // Drag and drop anywhere in the window.
   let depth = 0;
@@ -657,6 +675,11 @@ async function start() {
       `“${missing}” was downloaded, but its contents could not be read automatically. Drop the file in this window to view it.`,
       { download: { id: downloadId, name: missing } },
     );
+    return;
+  }
+
+  if (params.has('welcome')) {
+    await showEmpty('Drop a GPX file anywhere in this window, or choose one. To have GPX downloads open here by themselves, tick the box below.');
     return;
   }
 

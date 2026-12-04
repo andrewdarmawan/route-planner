@@ -11,7 +11,7 @@
 // set CHROME_BIN to use another. Set HEADED=1 to watch it run.
 
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,8 +22,23 @@ import { fixture, gpx, JAPANESE_NAME, jmaTime, rainNow, requests, root, server, 
 
 const here = dirname(fileURLToPath(import.meta.url));
 const artifacts = join(here, '.tmp');
-const extensionDir = join(root, 'dist', 'chrome');
 const sitePort = new URL(site).port;
+
+// Chrome's question for a permission asked for at run time cannot be answered
+// from a test. So the extension under test is a copy of the Chrome build that
+// asks for everything at install, as if each question had been answered yes.
+// (The Firefox test answers the real questions.)
+const extensionDir = await mkdtemp(join(tmpdir(), 'route-planner-chrome-extension-'));
+await cp(join(root, 'dist', 'chrome'), extensionDir, { recursive: true });
+{
+  const manifestPath = join(extensionDir, 'manifest.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  manifest.permissions = [...manifest.permissions, ...(manifest.optional_permissions ?? [])];
+  manifest.host_permissions = [...manifest.host_permissions, ...(manifest.optional_host_permissions ?? [])];
+  delete manifest.optional_permissions;
+  delete manifest.optional_host_permissions;
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+}
 
 const profile = await mkdtemp(join(tmpdir(), 'route-planner-chrome-'));
 const downloads = await mkdtemp(join(tmpdir(), 'route-planner-downloads-'));
@@ -128,6 +143,11 @@ try {
   // Not `new URL(…).origin`: Node gives "null" for this scheme.
   const viewerUrl = started.url().replace(/background\.js$/, 'viewer/index.html');
 
+  // The GPX blob watchers are registered by the service worker as it starts
+  // (see lib/permissions.js); a page loaded before that would not have them.
+  await started.evaluate(async () => {
+    for (let i = 0; i < 100 && (await chrome.scripting.getRegisteredContentScripts()).length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  });
   const sitePage = context.pages()[0] ?? (await context.newPage());
   // Playwright renames downloads by default; keep the names websites give them.
   const browserSession = await context.newCDPSession(sitePage);
@@ -974,6 +994,7 @@ try {
   await context.close().catch(() => {});
   server.close();
   await rm(downloads, { recursive: true, force: true });
+  await rm(extensionDir, { recursive: true, force: true });
   // The browser can still be writing its profile for a moment after it closes.
   await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 }

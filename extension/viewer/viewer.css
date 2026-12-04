@@ -319,6 +319,17 @@ button.primary {
   margin: 2px 0 0;
 }
 
+.hint {
+  margin: 6px 0 0 21px;
+  text-align: left;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.hint[hidden] {
+  display: none;
+}
+
 /* Drag and drop, messages */
 
 #drop-hint {

@@ -35,6 +35,9 @@ options.setPreference('browser.download.useDownloadDir', true);
 options.setPreference('browser.download.alwaysOpenPanel', false);
 options.setPreference('browser.download.always_ask_before_handling_new_types', false);
 options.setPreference('browser.helperApps.neverAsk.saveToDisk', 'application/gpx+xml,text/plain');
+// Answers yes to the extension's run-time permission questions (automatic
+// opening, tenki.jp), which a test cannot click.
+options.setPreference('extensions.webextOptionalPermissionPrompts', false);
 
 // Extension pages count as privileged, and Firefox refuses to automate those
 // unless geckodriver is started with this flag.
@@ -126,6 +129,33 @@ let viewerOrigin = null;
 let staleDownload = null;
 try {
   await driver.installWebExtension(extensionDir, { permanent: false });
+
+  await step('a new install opens the viewer with automatic opening off, and ticking it grants what it needs', async () => {
+    let welcome = null;
+    await driver.wait(async () => {
+      for (const handle of await driver.getAllWindowHandles()) {
+        await driver.switchTo().window(handle);
+        if ((await driver.getCurrentUrl()).includes('/viewer/index.html?welcome=1')) {
+          welcome = handle;
+          return true;
+        }
+      }
+      return false;
+    }, 10000, 'the viewer did not open on install');
+    const box = await driver.wait(until.elementLocated(By.id('auto-open')), 10000);
+    await driver.wait(until.elementIsVisible(box), 10000);
+    assert.equal(await box.isSelected(), false, 'automatic opening was on before it was asked for');
+    await box.click();
+    await driver.wait(until.elementLocated(By.css('body[data-auto-open="on"]')), 10000, 'the permissions were not granted');
+    const registered = await driver.executeAsyncScript(
+      'const done = arguments[arguments.length - 1]; browser.scripting.getRegisteredContentScripts().then((s) => done(s.map((x) => x.id)), (e) => done(String(e)))',
+    );
+    await driver.wait(async () => {
+      const ids = await driver.executeAsyncScript('const done = arguments[arguments.length - 1]; browser.scripting.getRegisteredContentScripts().then((s) => done(s.map((x) => x.id)))');
+      return ids.length === 2;
+    }, 5000, `the GPX watchers were not registered (${registered})`);
+    assert.ok(welcome);
+  });
 
   await driver.get(site);
   await driver.wait(until.elementLocated(By.css('body[data-ready="yes"]')), 10000);
