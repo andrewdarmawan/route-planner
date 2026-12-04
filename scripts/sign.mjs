@@ -15,8 +15,9 @@
 //        security add-generic-password -U -a "$USER" -s route-planner-amo-secret -w
 //      (each command asks for the value, so it never lands in shell history)
 import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { createHmac, randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,6 +40,30 @@ export function findCredentials(env = process.env, keychain = fromKeychain) {
   return { issuer, secret };
 }
 
+// A short-lived token for the addons.mozilla.org API (HS256, as web-ext makes).
+export function amoToken(issuer, secret, now = Math.floor(Date.now() / 1000)) {
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const head = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ iss: issuer, jti: randomUUID(), iat: now, exp: now + 60 })}`;
+  return `${head}.${createHmac('sha256', secret).update(head).digest('base64url')}`;
+}
+
+// When Mozilla already has this version (an earlier run timed out waiting for
+// approval, or failed after the upload), fetch its signed file instead of
+// failing for good. Returns the saved path, or '' when there is none yet.
+export async function downloadSigned({ issuer, secret, id, version, base = 'https://addons.mozilla.org/api/v5/' }) {
+  const headers = () => ({ Authorization: `JWT ${amoToken(issuer, secret)}`, Accept: 'application/json' });
+  const detail = await fetch(new URL(`addons/addon/${id}/versions/v${version}/`, base), { headers: headers() });
+  if (!detail.ok) return '';
+  const { file } = await detail.json();
+  if (file?.status !== 'public' || !file.url) return '';
+  const xpi = await fetch(file.url, { headers: headers() });
+  if (!xpi.ok) return '';
+  await mkdir(join(root, 'dist'), { recursive: true });
+  const dest = join(root, 'dist', basename(new URL(file.url).pathname));
+  await writeFile(dest, Buffer.from(await xpi.arrayBuffer()));
+  return dest;
+}
+
 async function main() {
   const { issuer, secret } = findCredentials();
   if (!issuer || !secret) {
@@ -55,7 +80,9 @@ or set WEB_EXT_API_KEY and WEB_EXT_API_SECRET for this run.`);
     process.exit(1);
   }
 
-  const { version } = JSON.parse(await readFile(join(root, 'extension', 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(await readFile(join(root, 'extension', 'manifest.json'), 'utf8'));
+  const { version } = manifest;
+  const id = manifest.browser_specific_settings.gecko.id;
   console.log(`Signing version ${version} as unlisted. Mozilla's checks usually take a few minutes.`);
 
   // The credentials go to web-ext through its environment, not its
@@ -75,13 +102,20 @@ or set WEB_EXT_API_KEY and WEB_EXT_API_SECRET for this run.`);
     process.exit(1);
   }
   if (result.status !== 0) {
+    const base = process.env.WEB_EXT_AMO_BASE_URL || undefined;
+    const saved = await downloadSigned({ issuer, secret, id, version, base }).catch(() => '');
+    if (saved) {
+      console.log(`\nMozilla had already signed version ${version}, so its signed file was fetched instead: ${saved}`);
+      return;
+    }
     console.error(`
 Signing did not finish.
 - "Unauthorized" or "Unknown JWT": the issuer or secret is wrong, or the key
   was revoked. Make a new pair on the API key page and save it again.
-- "already exists": version ${version} was signed before. Each signed version
-  must be new, so raise "version" in extension/manifest.json (and
-  package.json) and run it again.`);
+- "already exists": version ${version} was sent before and is not signed yet
+  (check again later), or it was signed by the GitHub workflow: take the .xpi
+  from that version's firefox-v${version} release instead. Raising the version
+  here to sign your own changes uses up a number the workflow needs later.`);
     process.exit(result.status ?? 1);
   }
   console.log(`\nDone. Open the .xpi in dist/ with Firefox (File > Open File, or drag it onto a window) to install it.`);

@@ -3,3 +3,5 @@ dist/
 test/e2e/.tmp/
 .DS_Store
 web-ext-artifacts/
+extension/.amo-upload-uuid
+extension/.web-extension-id
