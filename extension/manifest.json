@@ -21,13 +21,21 @@
     }
   },
   "permissions": [
-    "downloads",
+    "scripting",
     "storage",
     "webRequest",
     "webRequestBlocking"
   ],
+  "optional_permissions": [
+    "downloads"
+  ],
   "host_permissions": [
-    "<all_urls>"
+    "https://www.strava.com/*",
+    "https://tile.openstreetmap.org/*"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>",
+    "https://tenki.jp/*"
   ],
   "background": {
     "scripts": [
@@ -40,29 +48,6 @@
     "default_icon": "icons/icon.svg"
   },
   "content_scripts": [
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "content/blob-hook.js"
-      ],
-      "run_at": "document_start",
-      "all_frames": true,
-      "match_about_blank": true,
-      "world": "MAIN"
-    },
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "content/blob-bridge.js"
-      ],
-      "run_at": "document_start",
-      "all_frames": true,
-      "match_about_blank": true
-    },
     {
       "matches": [
         "https://www.strava.com/maps/*"

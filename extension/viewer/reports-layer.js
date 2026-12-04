@@ -6,9 +6,10 @@
 
 import { $, element, setting, showLegendSection } from './dom.js';
 import { ext, hasStorage } from '../lib/store.js';
-import { REPORT_STATUSES, REPORTS_ATTRIBUTION, REPORTS_MIN_ZOOM, describeReading, describeReport, reportFeatures, reportLeaves, reportsLayers } from '../lib/autumn-reports.js';
+import { REPORT_STATUSES, REPORTS_ATTRIBUTION, REPORTS_MIN_ZOOM, REPORTS_SITE, describeReading, describeReport, reportFeatures, reportLeaves, reportsLayers } from '../lib/autumn-reports.js';
 import { drawMapleLeaf, mapleLeafIcon } from '../lib/maple-leaf.js';
 import { REPORTS_STORE_KEY, createAutumnReports } from '../lib/autumn-reports-loader.js';
+import { hasPermissions, reportsPermissions, requestPermissions } from '../lib/permissions.js';
 
 const SOURCE = 'autumn-reports';
 const LAYER = 'autumn-reports';
@@ -201,9 +202,32 @@ export function initReports(mapReady, { toast, onChange = () => {} }) {
     look();
   }
 
-  toggle.addEventListener('change', apply);
+  // tenki.jp is read only with the browser's leave, asked for when the layer
+  // is switched on (see lib/permissions.js). A plain web page (the tests in
+  // other browsers) has no permissions to ask for.
+  const wanted = reportsPermissions(setting.get('reports-url') || REPORTS_SITE);
+  const canAsk = Boolean(ext?.permissions);
+  toggle.addEventListener('change', () => {
+    if (!toggle.checked || !canAsk) return apply();
+    // Asked straight from the click, or the browser will not show the question.
+    requestPermissions(wanted).then((granted) => {
+      if (!granted) {
+        toggle.checked = false;
+        toast('The autumn colour reports need your leave to read tenki.jp.');
+      }
+      apply();
+    });
+  });
   toggle.checked = setting.get('autumn') === 'on';
-  if (toggle.checked) apply();
+  if (toggle.checked) {
+    if (!canAsk) apply();
+    else
+      hasPermissions(wanted).then((granted) => {
+        // Switched on before, but the leave has been taken back since: off until asked again.
+        toggle.checked = granted;
+        apply();
+      });
+  }
 
   return {
     at(map, point) {

@@ -178,3 +178,56 @@ test('saves from two viewer tabs at once both stay on the list', async () => {
   assert.deepEqual(recent.map((r) => r.title).sort(), ['One', 'Two']);
   assert.equal(routeKeys().length, 2);
 });
+
+// ------------------------------------------------- asked-for permissions
+
+test('without the automatic opening permissions a finished download opens nothing', async () => {
+  await fake.browser.permissions.remove({ permissions: ['downloads'], origins: ['<all_urls>'] });
+  fake.downloads.set(5, { id: 5, url: 'data:application/gpx+xml,x', filename: '/Users/me/Downloads/ride.gpx', mime: '', exists: true });
+  fake.finishDownload(5);
+  await settle();
+  assert.equal(fake.tabs.length, 0);
+});
+
+test('the blob: watchers run on every site only while automatic opening is granted', async () => {
+  await fake.browser.permissions.request({ permissions: ['downloads'], origins: ['<all_urls>'] });
+  await waitFor(() => fake.registered.size === 2);
+  const hook = fake.registered.get('gpx-blob-hook');
+  assert.deepEqual(hook.matches, ['<all_urls>']);
+  assert.equal(hook.world, 'MAIN');
+  assert.equal(fake.registered.get('gpx-blob-bridge').world, undefined);
+
+  await fake.browser.permissions.remove({ permissions: ['downloads'], origins: ['<all_urls>'] });
+  await waitFor(() => fake.registered.size === 0);
+
+  await fake.browser.permissions.request({ permissions: ['downloads'], origins: ['<all_urls>'] });
+  await waitFor(() => fake.registered.size === 2);
+});
+
+test('a Strava page can ask whether tenki.jp may be read, and for a page that asks', async () => {
+  const strava = { id: EXTENSION_ID, url: 'https://www.strava.com/maps/create', tab: { id: 7, index: 3, incognito: false } };
+  fake.granted.clear();
+  assert.equal(await fake.send({ type: 'reports-allowed' }, strava), false);
+  fake.granted.add('https://tenki.jp/*');
+  assert.equal(await fake.send({ type: 'reports-allowed' }, strava), true);
+
+  assert.equal(fake.send({ type: 'reports-allowed' }, pageSender()), undefined, 'other sites get no answer');
+  assert.equal(fake.send({ type: 'allow-reports' }, pageSender()), undefined);
+
+  await fake.send({ type: 'allow-reports' }, strava);
+  assert.equal(fake.tabs.length, 1);
+  assert.equal(fake.tabs[0].url, `${OWN_ORIGIN}/allow/index.html?for=reports`);
+  assert.equal(fake.tabs[0].index, 4);
+});
+
+test('a new install without the permissions opens the viewer, and an update does not', async () => {
+  const installed = fake.browser.runtime.onInstalled.listeners;
+  for (const fn of installed) fn({ reason: 'update' });
+  await settle();
+  assert.equal(fake.tabs.length, 0);
+
+  fake.granted.clear();
+  for (const fn of installed) fn({ reason: 'install' });
+  await waitFor(() => fake.tabs.length === 1);
+  assert.equal(fake.tabs[0].url, `${OWN_ORIGIN}/viewer/index.html?welcome=1`);
+});

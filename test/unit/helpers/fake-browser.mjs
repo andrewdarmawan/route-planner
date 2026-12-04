@@ -53,8 +53,12 @@ export const OWN_ORIGIN = 'moz-extension://0000-test';
  * Install a fake `browser` global and return it with a few test controls.
  * Call before importing any extension module.
  */
-export function installFakeBrowser({ sessionQuotaBytes } = {}) {
+export function installFakeBrowser({ sessionQuotaBytes, granted: grantedAtStart = ['downloads', '<all_urls>'] } = {}) {
   const downloads = new Map();
+  /** Permissions and origins the browser has granted, as one set of strings. */
+  const granted = new Set(grantedAtStart);
+  const registered = new Map();
+  const wantedOf = ({ permissions = [], origins = [] } = {}) => [...permissions, ...origins];
   const tabs = [];
   const changed = event();
   const notify = (area) => (changes) => {
@@ -71,6 +75,44 @@ export function installFakeBrowser({ sessionQuotaBytes } = {}) {
       getURL: (path) => `${OWN_ORIGIN}/${path}`,
       getManifest: () => ({ version: '0.0.0' }),
       onMessage: event(),
+      onInstalled: event(),
+    },
+    permissions: {
+      async contains(wanted) {
+        await turn();
+        return wantedOf(wanted).every((p) => granted.has(p) || granted.has('<all_urls>') && /^https?:/.test(p));
+      },
+      async request(wanted) {
+        await turn();
+        for (const p of wantedOf(wanted)) granted.add(p);
+        for (const fn of fake.permissions.onAdded.listeners) fn(copy(wanted));
+        return true;
+      },
+      async remove(wanted) {
+        await turn();
+        for (const p of wantedOf(wanted)) granted.delete(p);
+        for (const fn of fake.permissions.onRemoved.listeners) fn(copy(wanted));
+        return true;
+      },
+      onAdded: event(),
+      onRemoved: event(),
+    },
+    scripting: {
+      async getRegisteredContentScripts({ ids } = {}) {
+        await turn();
+        return [...registered.values()].filter((s) => !ids || ids.includes(s.id)).map(copy);
+      },
+      async registerContentScripts(scripts) {
+        await turn();
+        for (const s of scripts) {
+          if (registered.has(s.id)) throw new Error(`Duplicate script id ${s.id}`);
+          registered.set(s.id, copy(s));
+        }
+      },
+      async unregisterContentScripts({ ids }) {
+        await turn();
+        for (const id of ids) registered.delete(id);
+      },
     },
     downloads: {
       onChanged: event(),
@@ -110,6 +152,8 @@ export function installFakeBrowser({ sessionQuotaBytes } = {}) {
     browser: fake,
     downloads,
     tabs,
+    granted,
+    registered,
     local: fake.storage.local.data,
     session: fake.storage.session.data,
     reset() {
@@ -117,6 +161,8 @@ export function installFakeBrowser({ sessionQuotaBytes } = {}) {
       fake.storage.session.data.clear();
       downloads.clear();
       tabs.length = 0;
+      granted.clear();
+      for (const p of grantedAtStart) granted.add(p);
     },
     /**
      * Deliver a message the way the browser would, and return what the page

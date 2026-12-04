@@ -179,6 +179,22 @@ test('a tab that has left Google Maps is left alone, and a new one is opened and
   assert.equal(fake.tabs[1].url, '');
 });
 
+test('without access to Google\'s site, whose tab addresses the browser hides, the same tab is still moved', async () => {
+  fake.granted.clear();
+  await open({ hash: '#12/35.9917/139.0855' });
+  assert.equal(fake.tabs.length, 1);
+  // What the browser shows of a finished Google Maps tab without access.
+  Object.assign(fake.tabs[0], { url: undefined, status: 'complete' });
+  await open({ hash: '#14/35.1000/139.2000' });
+  assert.equal(fake.tabs.length, 1, 'a new tab opened at each click');
+  assert.match(fake.tabs[0].url, /center=35\.100000%2C139\.200000/);
+
+  // A private window still gets its own.
+  Object.assign(fake.tabs[0], { url: undefined, status: 'complete' });
+  await open({ hash: '#14/35.3000/139.4000' }, stravaSender(9, 'https://www.strava.com/maps/create', 0, { incognito: true, windowId: 2 }));
+  assert.equal(fake.tabs.length, 2);
+});
+
 test('a private window and an ordinary one do not share the Google Maps tab', async () => {
   await open({ hash: '#12/35.9917/139.0855' });
   const privateStrava = stravaSender(9, 'https://www.strava.com/maps/create', 0, { incognito: true, windowId: 2 });
