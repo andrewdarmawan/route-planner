@@ -151,3 +151,25 @@ test('a failed directory read is forgotten, so the next tile asks again', async 
     else await assert.rejects(reader.getZxy(z, x, y), undefined, `${name} keeps the failure (why forgetfulCache exists)`);
   }
 });
+
+test('after the file changes, the old header in the browser cache is not used again', async () => {
+  // The browser cache still has the header of the old file ("v0"); the
+  // server has the new one ("v1"), and every part not cached comes from it.
+  const { fetch: serve } = server();
+  const log = [];
+  const fetch = async (url, init) => {
+    log.push({ range: init.headers.Range, cache: init.cache });
+    if (init.cache === 'default' && init.headers.Range === 'bytes=0-16383') {
+      const response = await serve(url, init);
+      return new Response(await response.arrayBuffer(), { status: 206, headers: { etag: '"v0"', 'content-range': response.headers.get('content-range') } });
+    }
+    return serve(url, init);
+  };
+  const reader = new pmtiles.PMTiles(new RangeSource('https://tiles.test/t.pmtiles', { fetch, waits, EtagMismatch: pmtiles.EtagMismatch }), forgetfulCache(pmtiles));
+  const plain = new pmtiles.PMTiles(new RangeSource('https://tiles.test/t.pmtiles', { fetch: server().fetch, waits }));
+  const tiles = await allTiles(plain);
+  const found = await Promise.all(tiles.map(([z, x, y]) => plain.getZxy(z, x, y)));
+  const [z, x, y] = tiles[found.findLastIndex(Boolean)];
+  assert.ok(await reader.getZxy(z, x, y), 'the tile comes through after one mismatch');
+  assert.equal(log.filter((entry) => entry.range === 'bytes=0-16383').at(-1).cache, 'no-store');
+});

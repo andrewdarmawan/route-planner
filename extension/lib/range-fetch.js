@@ -7,7 +7,7 @@
 // file (200, all 690 MB) instead of the part asked for (206); asking again a
 // moment later gets the part. Which server answers, and how long it
 // remembers, varies, so this can happen at any time: on the first request of
-// the day, or for one tile while moving the map. Before version 0.16 such an
+// the day, or for one tile while moving the map. Before version 0.17 such an
 // answer failed the request (after downloading hundreds of MB), and the map
 // showed nothing, or lost the roads of an area until the page was reloaded.
 //
@@ -46,8 +46,8 @@ const sleep = (ms, signal) =>
  * @param {string} url
  * @param {number} offset
  * @param {number} length
- * @param {{signal?: AbortSignal, credentials?: RequestCredentials, fetch?: typeof fetch, tries?: number, waits?: number[]}} [options]
- *   `fetch` and `waits` are for the tests
+ * @param {{signal?: AbortSignal, credentials?: RequestCredentials, fresh?: boolean, fetch?: typeof fetch, tries?: number, waits?: number[]}} [options]
+ *   `fresh` skips the browser cache from the first try; `fetch` and `waits` are for the tests
  * @returns {Promise<{data: ArrayBuffer, etag: string|null, cacheControl: string|null, expires: string|null}>}
  */
 export async function fetchRange(url, offset, length, options = {}) {
@@ -69,7 +69,7 @@ export async function fetchRange(url, offset, length, options = {}) {
           headers: { Range: `bytes=${offset}-${offset + length - 1}` },
           credentials,
           // After a bad answer, past the browser's own cache too.
-          cache: attempt === 0 ? 'default' : 'no-store',
+          cache: attempt === 0 && !options.fresh ? 'default' : 'no-store',
           referrerPolicy: 'no-referrer',
           signal: controller.signal,
         });
@@ -133,6 +133,9 @@ export class RangeSource {
   constructor(url, options = {}) {
     this.url = url;
     this.options = options;
+    // Once the file is seen to have changed, the browser's cache may still
+    // hold parts of the old one (the header above all), so skip it from then on.
+    this.mustReload = false;
   }
 
   getKey() {
@@ -140,10 +143,11 @@ export class RangeSource {
   }
 
   async getBytes(offset, length, signal, etag) {
-    const answer = await fetchRange(this.url, offset, length, { ...this.options, signal });
+    const answer = await fetchRange(this.url, offset, length, { ...this.options, signal, fresh: this.mustReload });
     let got = answer.etag;
     if (got?.startsWith('W/')) got = null;
     if (etag && got && got !== etag) {
+      this.mustReload = true;
       const Mismatch = this.options.EtagMismatch ?? Error;
       throw new Mismatch(`The tiles file changed (ETag ${got}, was ${etag})`);
     }
