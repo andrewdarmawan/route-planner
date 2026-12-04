@@ -14,6 +14,7 @@ import { initReports, reportPopupContent } from './reports-layer.js';
 import { initSeasons, seasonPopupContent } from './seasons-layer.js';
 import { initShops, shopPopupContent } from './shops-layer.js';
 import { googleMapsUrl, googleZoom } from '../lib/google-maps.js';
+import { RangeSource, forgetfulCache } from '../lib/range-fetch.js';
 import { streetViewUrl } from './streetview.js';
 import {
   TRAFFIC_COLOURS,
@@ -192,9 +193,14 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
     // PMTiles packs every tile into one file; this teaches the map to read
     // "pmtiles://" addresses by asking the server for the byte ranges it needs.
     // It gets a new reader each time, because a reader remembers a failed
-    // first request for as long as it lives.
+    // first request for as long as it lives. The reader asks again when the
+    // server sends the whole file instead of a part, and forgets failed
+    // reads (see range-fetch.js).
+    const { pmtiles } = globalThis;
+    const protocol = new pmtiles.Protocol();
+    protocol.add(new pmtiles.PMTiles(new RangeSource(url, { EtagMismatch: pmtiles.EtagMismatch }), forgetfulCache(pmtiles)));
     maplibregl.removeProtocol('pmtiles');
-    maplibregl.addProtocol('pmtiles', new globalThis.pmtiles.Protocol().tile);
+    maplibregl.addProtocol('pmtiles', protocol.tile);
 
     map.addSource(TRAFFIC_SOURCE_ID, trafficSource(url));
     const before = map.getLayer(below) ? below : undefined;

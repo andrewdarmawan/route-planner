@@ -141,3 +141,22 @@ test('fetching sends a byte range when asked, no cookies, and refuses other host
     globalThis.fetch = realFetch;
   }
 });
+
+test('every module the Strava layers import may be loaded by the page (web_accessible_resources)', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const root = new URL('../../extension/', import.meta.url);
+  const manifest = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));
+  const allowed = new Set(manifest.web_accessible_resources.flatMap((entry) => entry.resources));
+  const seen = new Set();
+  const visit = async (path) => {
+    if (seen.has(path)) return;
+    seen.add(path);
+    assert.ok(allowed.has(path), `${path} is listed in web_accessible_resources`);
+    const text = await readFile(new URL(path, root), 'utf8');
+    for (const [, spec] of text.matchAll(/^\s*(?:import|export)\s[^;]*?from\s+'(\.[^']+)'/gms)) {
+      await visit(new URL(spec, new URL(path, root)).pathname.slice(root.pathname.length));
+    }
+  };
+  await visit('content/strava/layers.mjs');
+  assert.ok(seen.has('lib/range-fetch.js'));
+});
