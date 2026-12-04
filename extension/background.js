@@ -1,5 +1,7 @@
 // Watches downloads. When a .gpx file finishes downloading, it gets the
-// file's contents and opens the viewer on it.
+// file's contents and opens the viewer on it. That needs permissions the
+// extension only asks for when automatic opening is switched on in the
+// viewer (see lib/permissions.js); without them it watches nothing.
 //
 // It runs as a background page in Firefox and as a service worker in Chrome,
 // which stops when idle: everything it needs to remember is in storage, and
@@ -23,10 +25,12 @@ import { describeRoute, saveRoute, sweepRoutes } from './lib/routes.js';
 import { baseName, ext, getAutoOpen, MAX_GPX_BYTES } from './lib/store.js';
 import { listenForGoogleMaps } from './lib/google-maps-tab.js';
 import { listenForStravaHandoffs } from './lib/strava.js';
-import { fetchLayerData } from './lib/strava-layers.js';
+import { AUTO_OPEN_PERMISSIONS, hasPermissions, reportsPermissions, syncBlobScripts } from './lib/permissions.js';
+import { fetchLayerData, LAYER_URLS_KEY, layerUrls } from './lib/strava-layers.js';
 import { decodeGpxBytes, endsLikeGpx, looksLikeGpx } from './viewer/gpx.js';
 
 const VIEWER = 'viewer/index.html';
+const ALLOW_PAGE = 'allow/index.html';
 const OWN_PAGES = ext.runtime.getURL('');
 
 function isGpxDownload(item) {
@@ -87,6 +91,15 @@ answerMessages((message, sender) => {
       // Map layers on Strava's map pages (see content/strava/layers.mjs).
       if (sender.id !== ext.runtime.id || !STRAVA_PAGES.test(String(sender.url ?? ''))) return undefined;
       return fetchLayerData(message, (key) => ext.storage.local.get(key));
+    case 'reports-allowed':
+      // The autumn layer on Strava's map, asking before it reads tenki.jp.
+      if (sender.id !== ext.runtime.id || !STRAVA_PAGES.test(String(sender.url ?? ''))) return undefined;
+      return reportsSitePermissions().then(hasPermissions);
+    case 'allow-reports':
+      // A content script cannot ask for a permission itself, so it opens a
+      // page of the extension's that asks.
+      if (sender.id !== ext.runtime.id || !STRAVA_PAGES.test(String(sender.url ?? ''))) return undefined;
+      return ext.tabs.create({ url: ext.runtime.getURL(`${ALLOW_PAGE}?for=reports`), index: sender.tab ? sender.tab.index + 1 : undefined }).then(() => true);
     case 'describe-route':
       if (!fromOwnPage(sender) || typeof message.id !== 'string') return undefined;
       return describeRoute(message.id, { title: message.title, distance: message.distance });
@@ -94,6 +107,11 @@ answerMessages((message, sender) => {
       return undefined;
   }
 });
+
+async function reportsSitePermissions() {
+  const { [LAYER_URLS_KEY]: stored } = await ext.storage.local.get(LAYER_URLS_KEY);
+  return reportsPermissions(layerUrls(stored).reports);
+}
 
 // Switching automatic opening off also forgets what was already captured.
 ext.storage.onChanged.addListener((changes, area) => {
@@ -133,6 +151,7 @@ async function readDownload(item) {
 }
 
 async function handleFinishedDownload(id) {
+  if (!(await hasPermissions(AUTO_OPEN_PERMISSIONS))) return;
   const [item] = await ext.downloads.search({ id });
   if (!item || item.incognito || !isGpxDownload(item)) return;
   if (!(await getAutoOpen())) return;
@@ -156,9 +175,38 @@ async function handleFinishedDownload(id) {
   await ext.tabs.create({ url: ext.runtime.getURL(page) });
 }
 
-ext.downloads.onChanged.addListener((delta) => {
+function onDownloadChanged(delta) {
   if (delta.state?.current !== 'complete') return;
   handleFinishedDownload(delta.id).catch((error) => console.error('Could not open GPX download', error));
+}
+
+// The downloads API is only there once its permission is granted. Chrome
+// wakes its service worker only for listeners added as the script starts, so
+// it is listened to at once where it is there, and as soon as it is granted
+// otherwise.
+let watchingDownloads = false;
+function watchDownloads() {
+  if (watchingDownloads || !ext.downloads?.onChanged) return;
+  ext.downloads.onChanged.addListener(onDownloadChanged);
+  watchingDownloads = true;
+}
+watchDownloads();
+
+ext.permissions?.onAdded?.addListener(() => {
+  watchDownloads();
+  syncBlobScripts();
+});
+ext.permissions?.onRemoved?.addListener(() => {
+  syncBlobScripts();
+});
+syncBlobScripts();
+
+// A new install opens the viewer, where automatic opening is switched on.
+ext.runtime.onInstalled?.addListener(({ reason }) => {
+  if (reason !== 'install') return;
+  hasPermissions(AUTO_OPEN_PERMISSIONS)
+    .then((granted) => (granted ? null : ext.tabs.create({ url: ext.runtime.getURL(`${VIEWER}?welcome=1`) })))
+    .catch((error) => console.error('Could not open the viewer', error));
 });
 
 // Tile requests from the viewer name this app to OpenStreetMap.

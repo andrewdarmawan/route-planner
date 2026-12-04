@@ -444,6 +444,17 @@ export async function startLayers({ pmtiles }) {
   autumn.toggle.parentElement.title = "Your browser reads tenki.jp's autumn colour pages for the prefecture in the middle of the map. What it reads stays on this computer.";
   const reportsNote = element('p', 'note');
   reportsNote.setAttribute('role', 'status');
+  // tenki.jp is read only with the browser's leave (see lib/permissions.js),
+  // which a page on Strava cannot ask for: the button opens one of the
+  // extension's own pages that asks.
+  const reportsAllow = element('p', 'note allow-reports');
+  const allowButton = element('button', null, 'Allow tenki.jp');
+  allowButton.type = 'button';
+  reportsAllow.append('Your browser needs your leave to read tenki.jp first. ', allowButton);
+  reportsAllow.hidden = true;
+  allowButton.addEventListener('click', () => {
+    ext.runtime.sendMessage({ type: 'allow-reports' }).catch(() => {});
+  });
   {
     const key = element('ul');
     for (const status of REPORT_STATUSES) {
@@ -453,7 +464,7 @@ export async function startLayers({ pmtiles }) {
     }
     const about = element('p', 'note', 'What the places report today, for the prefecture in the middle of the map.');
     autumn.detail.prepend(key, about);
-    autumn.detail.append(reportsNote, credit(REPORTS_ATTRIBUTION));
+    autumn.detail.append(reportsAllow, reportsNote, credit(REPORTS_ATTRIBUTION));
   }
 
   const sections = { traffic, rain, shops, ...Object.fromEntries(SEASON_LAYERS.map((layer) => [layer.id, seasonParts[layer.id].section])), autumn };
@@ -727,6 +738,12 @@ export async function startLayers({ pmtiles }) {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && choices.rain) refreshRain();
   });
+  // Back from the page that asks for tenki.jp: read the reports now.
+  const recheckReports = () => {
+    if (!document.hidden && reportsShown() && !reportsAllow.hidden) readReports();
+  };
+  document.addEventListener('visibilitychange', recheckReports);
+  addEventListener('focus', recheckReports);
 
   // Shops: one file for all of Japan, downloaded once a visit.
   let shopsLoading = null;
@@ -858,9 +875,27 @@ export async function startLayers({ pmtiles }) {
     }
   }
 
+  /** Whether the browser lets the extension read tenki.jp. */
+  async function reportsAllowed() {
+    try {
+      const reply = await ext.runtime.sendMessage({ type: 'reports-allowed' });
+      return reply?.ok === true && reply.value === true;
+    } catch {
+      return false;
+    }
+  }
+
   async function readReports() {
     const mine = ++reportsTurn;
-    if (!reportsShown() || zoom === null || !centre) return;
+    if (!reportsShown()) return;
+    const allowed = await reportsAllowed();
+    if (mine !== reportsTurn || !reportsShown()) return;
+    reportsAllow.hidden = allowed;
+    if (!allowed) {
+      sayReports('');
+      return;
+    }
+    if (zoom === null || !centre) return;
     if (zoom < REPORTS_MIN_ZOOM) {
       sayReports(reportsRead.size ? '' : 'Zoom in to read the reports for the prefecture in the middle of the map.');
       return;
@@ -897,6 +932,7 @@ export async function startLayers({ pmtiles }) {
       reportsTurn += 1;
       clearTimeout(reportsTimer);
       sayReports('');
+      reportsAllow.hidden = true;
       return;
     }
     if (reportsRead.size) drawReports();
