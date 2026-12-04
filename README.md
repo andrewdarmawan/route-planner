@@ -243,16 +243,39 @@ This has been tested in Chromium by the automated test, not yet by hand in Googl
 
 ## Keeping it installed
 
-Release Firefox only keeps signed extensions. Either route works:
+Release Firefox only keeps add-ons that Mozilla has signed. Signing is free, and as an *unlisted* add-on it is signed for you alone: it is never shown on addons.mozilla.org. Three routes work:
 
-- **Sign it for yourself (recommended).** Create API credentials at <https://addons.mozilla.org/developers/addon/api/key/>, then run:
+- **Let GitHub sign it (recommended).** Once set up, every new version that lands on `main` is signed, and an installed copy updates itself.
 
-  ```sh
-  npm install
-  WEB_EXT_API_KEY=your-issuer WEB_EXT_API_SECRET=your-secret npm run sign
-  ```
+  1. Open <https://addons.mozilla.org/developers/addon/api/key/>, accept the developer agreement if asked, and click **Generate new credentials**. It shows a **JWT issuer** (like `user:12345:678`) and a **JWT secret**.
+  2. In this repository on GitHub, open **Settings > Secrets and variables > Actions** and add two repository secrets: `AMO_JWT_ISSUER` with the issuer and `AMO_JWT_SECRET` with the secret.
+  3. Open **Actions > Sign the Firefox add-on** and click **Run workflow** (only needed the first time; after that it runs by itself). Mozilla's checks usually take a few minutes.
+  4. Open the newest `firefox-v…` release under **Releases**, click the `.xpi` file, and let Firefox install it. If the temporary copy from `about:debugging` is still loaded, remove it first.
 
-  This submits the extension as *unlisted*, so it is signed but never shown on the add-ons site. Open the `.xpi` file it writes to `dist/` in Firefox to install it.
+  After that, when a change with a higher version number is merged, the workflow (`.github/workflows/firefox-sign.yml`) signs it, puts it on a new release, and updates `firefox-updates.json` on the `data` branch. The manifest's `update_url` points there, so Firefox picks up the new version by itself within about a day, or at once from **about:addons > gear menu > Check for Updates**. Saved routes and settings are kept. A merge that does not raise the version signs nothing. The releases are public like the rest of the repository, but the add-on stays off addons.mozilla.org.
+
+- **Sign it on your Mac.** You need Node.js (`brew install node`, or the installer from <https://nodejs.org>) and a free Mozilla account.
+
+  1. Get the JWT issuer and secret as in step 1 above.
+  2. On macOS, save both in the login Keychain once. Each command asks for the value, so it never lands in your shell history:
+
+     ```sh
+     security add-generic-password -U -a "$USER" -s route-planner-amo-issuer -w
+     security add-generic-password -U -a "$USER" -s route-planner-amo-secret -w
+     ```
+
+     Elsewhere, set `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` for the run instead.
+  3. In this folder, run:
+
+     ```sh
+     npm install
+     npm run sign
+     ```
+
+     Mozilla's automatic checks usually take a few minutes. The signed `.xpi` lands in `dist/`.
+  4. Open the `.xpi` in Firefox (**File > Open File…**, or drag it onto a Firefox window) and click **Add**. If the temporary copy from `about:debugging` is still loaded, remove it first.
+
+  To update later, pull the newer version and run `npm run sign` again, then open the new `.xpi`: Firefox replaces the installed copy and keeps your saved routes and settings. Each signed version must be new, so a version number that was signed before is refused; raise `version` in `extension/manifest.json` and `package.json` if you changed something yourself. The add-on's id (`route-planner@andrewdarmawan.github.io`) must stay the same, or Firefox treats it as a different add-on. Use this or GitHub, not both for the same version: Mozilla takes each version once, so a version signed here leaves the workflow unable to sign it.
 
 - **Use Firefox Developer Edition.** Set `xpinstall.signatures.required` to `false` in `about:config`, run `npm run build`, and install the zip from `dist/` through `about:addons`.
 

@@ -1,6 +1,6 @@
 {
   "name": "route-planner",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "Personal cycling route tools: a Firefox and Chrome extension that opens GPX downloads on a map.",
   "type": "module",
@@ -9,12 +9,12 @@
     "test": "node --test \"test/unit/*.test.mjs\"",
     "test:e2e": "node test/e2e/run.mjs",
     "test:e2e:chrome": "npm run -s build:chrome && node test/e2e/chrome.mjs",
-    "lint": "web-ext lint --source-dir extension",
+    "lint": "web-ext lint --self-hosted --source-dir extension",
     "start": "web-ext run --source-dir extension",
     "build": "web-ext build --source-dir extension --artifacts-dir dist --overwrite-dest",
     "build:chrome": "node scripts/build-chrome.mjs && web-ext build --source-dir dist/chrome --artifacts-dir dist --overwrite-dest --filename route_planner_tools-{version}-chrome.zip",
     "icons": "node scripts/icons.mjs",
-    "sign": "web-ext sign --source-dir extension --artifacts-dir dist --channel unlisted"
+    "sign": "node scripts/sign.mjs"
   },
   "devDependencies": {
     "@maplibre/maplibre-gl-style-spec": "26.11.0",
