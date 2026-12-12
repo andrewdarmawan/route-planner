@@ -1,0 +1,13 @@
+{
+  "addons": {
+    "route-planner@andrewdarmawan.github.io": {
+      "updates": [
+        {
+          "version": "0.17.0",
+          "update_link": "https://github.com/andrewdarmawan/route-planner/releases/download/firefox-v0.17.0/route-planner-0.17.0.xpi",
+          "update_hash": "sha256:d09349a2f8311fc4320bb23207266b15afeb425fae551a11c3930388a151b0d1"
+        }
+      ]
+    }
+  }
+}
