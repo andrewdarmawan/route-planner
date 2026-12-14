@@ -213,14 +213,16 @@ export function createWindFlow(parent, { before = null } = {}) {
     small.width = field.cols;
     small.height = field.rows;
     const sctx = small.getContext('2d');
-    const image = sctx.createImageData(field.cols, field.rows);
+    // One filled pixel per grid point. Not ImageData: in a Firefox content
+    // script (on Strava) its pixels belong to the page, and writing them
+    // throws "Permission denied to access object".
     for (let k = 0; k < field.speed.length; k++) {
       const s = field.speed[k];
       if (Number.isNaN(s)) continue;
       const [r, g, b, a] = windColor(s);
-      image.data.set([r, g, b, Math.round(a * 255)], k * 4);
+      sctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${a})`;
+      sctx.fillRect(k % field.cols, Math.floor(k / field.cols), 1, 1);
     }
-    sctx.putImageData(image, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     // Each grid point is the middle of its pixel in the small picture.
