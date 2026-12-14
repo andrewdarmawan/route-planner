@@ -7,7 +7,9 @@
 // Selenium finds or downloads them. Set HEADED=1 to watch it run.
 
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +41,47 @@ options.setPreference('browser.helperApps.neverAsk.saveToDisk', 'application/gpx
 // opening, tenki.jp), which a test cannot click.
 options.setPreference('extensions.webextOptionalPermissionPrompts', false);
 
+// Stand-ins for Strava's map page and Open-Meteo at their real addresses,
+// so the extension's content scripts run on them: an https server on port
+// 443 of this machine, with a certificate made here, and Firefox told that
+// both names are this machine. Where port 443 or openssl is not to be had,
+// the step that needs it says so and is skipped.
+const vendor = join(extensionDir, 'vendor', 'maplibre');
+const stravaMapPage = await readFile(join(dirname(fileURLToPath(import.meta.url)), 'site', 'strava-map.html'));
+const windRequests = { calls: 0 };
+let stravaServer = null;
+try {
+  const certs = await mkdtemp(join(tmpdir(), 'route-planner-certs-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(certs, 'key.pem'), '-out', join(certs, 'cert.pem'), '-days', '2', '-subj', '/CN=www.strava.com', '-addext', 'subjectAltName=DNS:www.strava.com,DNS:api.open-meteo.com'], { stdio: 'ignore' });
+  const server443 = https.createServer({ key: await readFile(join(certs, 'key.pem')), cert: await readFile(join(certs, 'cert.pem')) }, async (req, res) => {
+    const url = new URL(req.url, `https://${req.headers.host}`);
+    if (url.host === 'api.open-meteo.com') {
+      // A north-west wind everywhere, as Open-Meteo would send it.
+      windRequests.calls++;
+      const lats = (url.searchParams.get('latitude') ?? '').split(',');
+      const hour = Math.floor(Date.now() / 3600000) * 3600;
+      const time = Array.from({ length: 98 }, (_, i) => hour + (i - 2) * 3600);
+      const one = () => ({ hourly: { time, wind_speed_10m: time.map(() => 6), wind_direction_10m: time.map(() => 315), wind_gusts_10m: time.map(() => 10) } });
+      res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(lats.length === 1 ? one() : lats.map(one)));
+    } else if (url.pathname.startsWith('/__route-planner-test/')) {
+      res.writeHead(200, { 'content-type': 'text/javascript' }).end(await readFile(join(vendor, url.pathname.split('/').pop())));
+    } else {
+      res.writeHead(200, { 'content-type': 'text/html' }).end(stravaMapPage);
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server443.once('error', reject);
+    server443.listen(443, '127.0.0.1', resolve);
+  });
+  stravaServer = server443;
+  options.setPreference('network.dns.localDomains', 'www.strava.com,api.open-meteo.com');
+  // Straight to this machine: a proxy would look the names up for real.
+  options.setPreference('network.proxy.type', 0);
+  options.setAcceptInsecureCerts(true);
+} catch (error) {
+  console.log(`        (no stand-in for Strava's page at its real address: ${error.message.split('\n')[0]})`);
+}
+
 // Extension pages count as privileged, and Firefox refuses to automate those
 // unless geckodriver is started with this flag.
 const service = new firefox.ServiceBuilder(process.env.GECKODRIVER).addArguments('--allow-system-access');
@@ -52,6 +95,8 @@ const driver = await new Builder()
 
 const results = [];
 async function step(name, fn) {
+  // STEPS=<pattern> runs only the steps whose names match, for working on one.
+  if (process.env.STEPS && !new RegExp(process.env.STEPS, 'i').test(name)) return;
   try {
     await fn();
     results.push({ name, ok: true });
@@ -977,6 +1022,51 @@ try {
     await closeTabAndReturn(siteHandle);
   });
 
+  await step("the wind layer draws on a Strava map page, in the content script's world", async () => {
+    if (!stravaServer) {
+      console.log('        (skipped: no stand-in for Strava at its real address)');
+      return;
+    }
+    await driver.switchTo().newWindow('tab');
+    await driver.get('https://www.strava.com/maps/create?sport=Ride#11/35.05/135.77');
+    const host = await driver.wait(until.elementLocated(By.css('[data-route-planner="layers"]')), 15000);
+    await driver.wait(async () => driver.executeScript('return getComputedStyle(arguments[0]).display !== "none"', host), 15000, 'the Layers button never appeared');
+    const panel = () =>
+      driver.executeScript(
+        `const root = arguments[0].shadowRoot;
+         const box = root.querySelector('input[name=wind]');
+         return { on: box.checked, open: !root.querySelector('.panel').hidden, problems: [...root.querySelectorAll('.problem')].filter((p) => !p.hidden).map((p) => p.textContent) };`,
+        host,
+      );
+    if (!(await panel()).open) await driver.executeScript('arguments[0].shadowRoot.querySelector("button").click()', host);
+    await driver.executeScript('arguments[0].shadowRoot.querySelector("input[name=wind]").click()', host);
+    try {
+      // The colour wash and the streaks are drawn: in Firefox a content script
+      // may not write the page's ImageData, which once broke the whole layer.
+      const painted = () =>
+        driver.executeScript(`
+          const count = (canvas) => {
+            if (!canvas) return 0;
+            const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+            let n = 0;
+            for (let i = 3; i < data.length; i += 4) if (data[i]) n++;
+            return n;
+          };
+          return [count(document.querySelector('canvas.route-planner-wind-wash')), count(document.querySelector('canvas.route-planner-wind-streaks'))];
+        `);
+      await driver.wait(async () => {
+        const [wash, streaks] = await painted();
+        return wash > 0 && streaks > 0;
+      }, 15000, 'the wind was not drawn');
+      assert.deepEqual((await panel()).problems, []);
+      assert.ok(windRequests.calls > 0, 'Open-Meteo was not asked');
+      await screenshot('strava-wind');
+    } finally {
+      await driver.executeScript('const box = arguments[0].shadowRoot.querySelector("input[name=wind]"); if (box.checked) box.click();', host).catch(() => {});
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
   await step('"Open in Strava" opens the route builder next to the viewer', async () => {
     await driver.switchTo().newWindow('tab');
     await driver.get(`${viewerOrigin}/viewer/index.html`);
@@ -1037,6 +1127,7 @@ try {
 } finally {
   await driver.quit();
   server.close();
+  stravaServer?.close();
   await rm(downloads, { recursive: true, force: true });
 }
 
