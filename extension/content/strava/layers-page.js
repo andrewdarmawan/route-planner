@@ -269,10 +269,18 @@
     const centre = map ? map.getCenter() : null;
     const lng = centre ? Math.floor(centre.lng * 10) / 10 + 0.05 : null;
     const lat = centre ? Math.floor(centre.lat * 10) / 10 + 0.05 : null;
-    const view = `${zoom}/${lng}/${lat}`;
+    // The edges of the view, to a hundredth of a degree, for the wind arrows.
+    let bounds = null;
+    try {
+      const b = map?.getBounds();
+      if (b) bounds = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => Math.round(v * 100) / 100);
+    } catch {
+      bounds = null;
+    }
+    const view = `${zoom}/${lng}/${lat}/${bounds}`;
     if (view === lastViewSent) return;
     lastViewSent = view;
-    post({ op: 'view', zoom, lng, lat });
+    post({ op: 'view', zoom, lng, lat, bounds });
   };
   let viewTimer = null;
   const onMove = () => {
