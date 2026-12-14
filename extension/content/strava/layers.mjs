@@ -60,10 +60,12 @@ import {
   describeWind,
   sliderTime,
   windArrowFeatures,
-  windArrowsLayer,
+  windAtSpot,
   windGrid,
+  windHitLayer,
 } from '../../viewer/wind.js';
-import { windArrowIcon, windArrowPictures } from '../../lib/wind-arrow.js';
+import { cameraView, createWindFlow } from '../../lib/wind-flow.js';
+import { windSwatch } from '../../lib/wind-swatch.js';
 import {
   TRAFFIC_ATTRIBUTION,
   TRAFFIC_BESIDE_HIT_LAYERS,
@@ -90,7 +92,7 @@ const SOURCES = {
   blossom: `${LAYER_PREFIX}blossom`,
   wind: `${LAYER_PREFIX}wind`,
 };
-/** The wind arrows: their layer has their source's name. */
+/** The wind's grid points, drawn as nothing, for the mouse: their layer has their source's name. */
 const WIND_LAYER = SOURCES.wind;
 /** Wait for the map to stop this long before asking about the wind for a new area. */
 const WIND_SETTLE_MS = 400;
@@ -431,12 +433,12 @@ export async function startLayers({ pmtiles }) {
     const row = element('div', 'rain-time');
     row.append(windSlider, windNow);
     const key = element('ul', 'wind-key');
-    WIND_BANDS.forEach((band, i) => {
+    WIND_BANDS.forEach((band) => {
       const item = element('li');
-      item.append(windArrowIcon(band.color, 12 + i, 45), element('span', null, band.label), element('small', null, band.note));
+      item.append(windSwatch(band.color), element('span', null, band.label), element('small', null, band.note));
       key.append(item);
     });
-    wind.detail.prepend(windLabel, row, key, element('p', 'note', 'Arrows point where the wind blows, 10 m above the ground, from the weather agency\'s 5 km model.'));
+    wind.detail.prepend(windLabel, row, key, element('p', 'note', 'Streaks flow where the wind blows, faster and on a stronger colour as it gets up; 10 m above the ground, from the weather agency\'s 5 km model.'));
     wind.detail.append(credit(WIND_ATTRIBUTION));
   }
 
@@ -587,7 +589,8 @@ export async function startLayers({ pmtiles }) {
   const sendLayers = () => {
     sent.layers = {
       op: 'layers',
-      layers: [...onMap.rain, ...onMap.traffic, ...onMap.wind, ...onMap.blossom, ...onMap.autumn, ...onMap.shops],
+      // The wind's layer draws nothing and is at the bottom, so anything else under the mouse is found first.
+      layers: [...onMap.wind, ...onMap.rain, ...onMap.traffic, ...onMap.blossom, ...onMap.autumn, ...onMap.shops],
       hit: [
         ...(onMap.traffic.length ? TRAFFIC_HITS : []),
         ...(onMap.wind.length ? [WIND_LAYER] : []),
@@ -820,8 +823,13 @@ export async function startLayers({ pmtiles }) {
   });
   /** The hour shown, or null to follow the hour now. */
   let windChosen = null;
-  /** The grid of arrows on the map. */
+  /** The grid of points the wind is shown for. */
   let windShown = null;
+  /** Where Strava's map is, from the page, for the flowing wind: null while it moves. */
+  let camera = null;
+  /** The flowing wind over the map, and what it was last drawn for. */
+  let flow = null;
+  let flowDrawn = '';
   let windTimer = null;
   let windSettle = null;
   /** A retry after Open-Meteo said too many were asked for just now. */
@@ -838,11 +846,40 @@ export async function startLayers({ pmtiles }) {
 
   function drawWind() {
     if (!choices.wind || !windShown) return;
-    sendSource(SOURCES.wind, { type: 'geojson', data: windArrowFeatures(windShown, windForecast.series, windTime()), attribution: WIND_ATTRIBUTION });
+    const time = windTime();
+    sendSource(SOURCES.wind, { type: 'geojson', data: windArrowFeatures(windShown, windForecast.series, time), attribution: WIND_ATTRIBUTION });
     if (!onMap.wind.length) {
-      onMap.wind = [windArrowsLayer(WIND_LAYER, SOURCES.wind)];
+      onMap.wind = [windHitLayer(WIND_LAYER, SOURCES.wind)];
       sendLayers();
     }
+    drawFlow();
+  }
+
+  /** The flowing wind, drawn again only when the view, the hour or what is known has changed. */
+  function drawFlow() {
+    if (!choices.wind || !windShown || !camera) return;
+    const container = document.querySelector('[data-route-planner-map]');
+    // A tilted map is not drawn for: the streaks would not sit on it.
+    if (!container || camera.pitch > 1) {
+      flow?.hide();
+      flowDrawn = '';
+      return;
+    }
+    const time = windTime();
+    const { dataStep } = windShown;
+    const key = JSON.stringify([camera, time, dataStep, windForecast.revision]);
+    if (key === flowDrawn && flow) return;
+    flowDrawn = key;
+    // Over the map's picture, under anything after it in the same container.
+    const holder = container.querySelector('.maplibregl-canvas-container') ?? container;
+    const picture = holder.querySelector('canvas');
+    if (flow && !flow.isIn(holder)) {
+      flow.remove();
+      flow = null;
+    }
+    flow ??= createWindFlow(holder, { before: picture?.parentNode === holder ? picture.nextSibling : container.querySelector('.maplibregl-control-container') });
+    // The same view keeps the streaks going where they are: only the hour or the forecast changed.
+    flow.draw({ ...cameraView(camera), key: JSON.stringify(camera) }, (lat, lon) => windAtSpot(windForecast.series, lat, lon, time, dataStep));
   }
 
   async function loadWind() {
@@ -873,9 +910,6 @@ export async function startLayers({ pmtiles }) {
   }
 
   async function startWind() {
-    for (const { name, image, ratio } of windArrowPictures()) {
-      if (!sent.images.has(name)) sendImage(name, { width: image.width, height: image.height, data: image.data, pixelRatio: ratio });
-    }
     showWindLabel();
     await loadWind();
   }
@@ -1112,6 +1146,8 @@ export async function startLayers({ pmtiles }) {
         clearInterval(windTimer);
         windTimer = null;
         windShown = null;
+        flow?.remove();
+        flowDrawn = '';
         showHints();
       }
       if (key === 'rain') {
@@ -1279,7 +1315,25 @@ export async function startLayers({ pmtiles }) {
             for (const key of Object.keys(sections)) if (choices[key]) apply(key);
           }
         }
+        if (!mapPresent) {
+          // The map has gone, and no camera follows: the streaks stop and go with it.
+          flow?.remove();
+          flow = null;
+          camera = null;
+          flowDrawn = '';
+        }
         showOrHide();
+        break;
+      }
+      case 'moving':
+        camera = null;
+        flowDrawn = '';
+        flow?.hide();
+        break;
+      case 'camera': {
+        const { lng, lat, zoom: z, bearing, pitch, width, height } = message;
+        camera = [lng, lat, z, bearing, pitch, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { lng, lat, zoom: z, bearing, pitch, width, height } : null;
+        drawFlow();
         break;
       }
       case 'spot':

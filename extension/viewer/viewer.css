@@ -872,7 +872,7 @@ button.primary {
   color: #1c6fd4;
 }
 
-/* Wind: the arrows' speed bands, and the wind along the route */
+/* Wind: the speed bands' colours, and the wind along the route */
 
 #legend #wind-scale {
   display: grid;
@@ -885,10 +885,6 @@ button.primary {
 #legend #wind-route-key li {
   gap: 6px;
   white-space: nowrap;
-}
-
-#legend .wind-arrow {
-  flex: none;
 }
 
 #legend h3 {

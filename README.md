@@ -95,7 +95,7 @@ What to keep in mind:
 
 ## Wind layer
 
-Switch **Wind** on in the toolbar to draw arrows for the wind over the map. Each arrow points where the wind blows, and its colour and size say how strong it is: calm (under 2 m/s), light, moderate, fresh, strong, and very strong (11 m/s and over). The slider steps through the forecast an hour at a time for the next three days, and **Now** goes back to the hour now. Click the map for the wind at that spot in words, for example "5.0 m/s (18 km/h) from the NW, gusts 11 m/s".
+Switch **Wind** on in the toolbar to see the wind move over the map, in the way of windy.com: white streaks flow where the wind blows, faster where it is stronger, over a wash of colour for how strong it is: calm (under 2 m/s), light, moderate, fresh, strong, and very strong (11 m/s and over). While the map moves the wind is hidden, and it is drawn again once the map stops. With reduced motion asked for in the system settings, the streaks are drawn once and stay still. The slider steps through the forecast an hour at a time for the next three days, and **Now** goes back to the hour now. Click the map for the wind at that spot in words, for example "5.0 m/s (18 km/h) from the NW, gusts 11 m/s".
 
 With a route open, the legend also shows **Along your route**. Pick when you set off and your average speed (22 km/h at first, and kept for next time; count stops in it), and the route is coloured stretch by stretch by the wind you meet there at the time you get there:
 
@@ -103,13 +103,13 @@ With a route open, the legend also shows **Along your route**. Pick when you set
 - grey, little either way, which includes wind from the side;
 - light blue, a tailwind (1 to 3 m/s), and dark blue, a strong one.
 
-Under it are your finish time, how much of the way is into the wind and how much with it, the strongest headwind and where, the strongest gusts, and how much has a strong wind from the side. Moving over the profile or the route adds the wind there to the readout. Changing the start time also moves the arrows to that hour, so the map shows what you set off into. Stretches you would reach after the forecast ends are drawn pale grey and left out of the numbers.
+Under it are your finish time, how much of the way is into the wind and how much with it, the strongest headwind and where, the strongest gusts, and how much has a strong wind from the side. Moving over the profile or the route adds the wind there to the readout. Changing the start time also moves the wind on the map to that hour, so the map shows what you set off into. Stretches you would reach after the forecast ends are drawn pale grey and left out of the numbers.
 
 Notes on the data:
 
 - **The forecast is [Open-Meteo](https://open-meteo.com/)'s.** It is free for personal, non-commercial use and needs no key. Over Japan its default forecast gives the wind of the Japan Meteorological Agency's MSM model, which has a point every 5 km, is run every three hours and reaches about four days ahead. MSM has no gusts, so Open-Meteo fills those in from other models. This was checked live on 2026-12-14: Open-Meteo's wind over Tokyo matched its `jma_msm` model hour for hour, and that model alone gave no gusts. Further ahead than MSM reaches, Open-Meteo uses other models.
 - **The wind is 10 m above open ground.** In a valley, a town or a forest it is usually weaker at your height, and on a ridge or by the sea it can be stronger.
-- **Open-Meteo allows about 10,000 places a day** to be asked about, counting each place in a request. The arrows are on a grid of at most 300 places for any view (every 5 km when zoomed in, further apart when zoomed out, and only over Japan), and each place's forecast is kept for an hour, so moving the map back over an area, in the same tab, asks for nothing new (a new viewer tab starts afresh). A route asks about each 5 km square it passes through. Open-Meteo also allows only 600 places a minute: zooming out quickly over a wide area can reach that, and then the legend says so and asks again a minute later by itself. If the day's allowance is used up, the legend says so; it comes back at 9:00 Japan time (midnight UTC).
+- **Open-Meteo allows about 10,000 places a day** to be asked about, counting each place in a request. The wind on the map comes from a grid of at most 300 places for any view (every 5 km when zoomed in, further apart when zoomed out, and only over Japan), and each place's forecast is kept for an hour, so moving the map back over an area, in the same tab, asks for nothing new (a new viewer tab starts afresh). A route asks about each 5 km square it passes through. Open-Meteo also allows only 600 places a minute: zooming out quickly over a wide area can reach that, and then the legend says so and asks again a minute later by itself. If the day's allowance is used up, the legend says so; it comes back at 9:00 Japan time (midnight UTC).
 - The layer looks for a fresher forecast every ten minutes while it is on, and only for places older than an hour.
 
 ## Shops layer
@@ -187,7 +187,7 @@ On Strava's map pages (the route builder at `https://www.strava.com/maps/create`
 
 - **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. On Strava's map each road is a see-through line of round dots down its middle, so the road, your route and the heatmap show between the dots. **Draw as** offers two more looks, both from zoom 12 with one line down the middle further out: **Dotted pair**, a line of dots on each side of the road, and **Lines**, a thin solid line on each side (the look of versions 0.11 to 0.13). The **Strength** slider sets how strong they look, and the **Colour** buttons pick pink (the first choice, which stands apart from Strava's blue heatmap and orange route), purple, green, brown or black. Hover over a road to see its name and count. The tiles come from one large file on shi-works.com, read a piece at a time. Its server sometimes answers the first request in a while with the whole file instead of the piece asked for; since version 0.17 that answer is stopped and the piece asked for again, so the roads no longer fail to load or drop out of an area while you move the map.
 - **Rain radar**: JMA's rain for the past hour and the next hour's forecast, with a time slider and **Now** to jump back to the newest picture. It refreshes every 2½ minutes while on.
-- **Wind forecast**: the wind arrows of the [Wind layer](#wind-layer), with the same three-day time slider. Hover over an arrow for the speed, direction and gusts. The headwind and tailwind along a route are in the viewer only, for now: open the route's GPX there.
+- **Wind forecast**: the flowing wind of the [Wind layer](#wind-layer), with the same three-day time slider, drawn over Strava's map. Hover over the map for the speed, direction and gusts nearby. The headwind and tailwind along a route are in the viewer only, for now: open the route's GPX there.
 - **Shops**: convenience stores (a letter per chain) and michi-no-eki. Hover over a badge to see its name and opening hours.
 - **Cherry blossom**: cherry spots, coloured by how they look on the day chosen (today unless you pick another), with how many are in full bloom. Hover over a dot for its name, stage and usual dates.
 - **Autumn colours**: a maple leaf for each place near the middle of the map that reports to tenki.jp, coloured by what it reported today. Hover over a leaf for its name, state and usual best weeks (see [Autumn colours](#autumn-colours)).
@@ -357,8 +357,9 @@ extension/
   viewer/rain.js         the rain layer: where its pictures come from and how its times are read
   viewer/rain-layer.js   the rain switch, time slider and legend, and loading the pictures
   viewer/wind.js         the wind layer: the forecast, the grid of places asked about, and the wind along a route
-  viewer/wind-layer.js   the wind switch, time slider, legend, arrows and route colours
-  lib/wind-arrow.js      the wind arrow, as a picture for the maps and as SVG for the legends
+  viewer/wind-layer.js   the wind switch, time slider, legend, flowing wind and route colours
+  lib/wind-flow.js       the flowing wind: the colour wash and the streaks, drawn over a map
+  lib/wind-swatch.js     a wind speed band's colour, for the legends
   viewer/shops.js        the shops layer: its kinds of place, chains and badges, and reading the data file
   viewer/shops-layer.js  the shops switch, legend and badges on the map
   viewer/seasons.js      the blossom and autumn layers: which trees count, dates for a spot, how a spot looks on a day
