@@ -140,8 +140,8 @@ export function initWind(mapReady, { toast }) {
   function addLayers(map) {
     if (added) return;
     added = true;
-    const container = map.getContainer();
-    flow = createWindFlow(container, { before: container.querySelector('.maplibregl-control-container') });
+    // Over the map's picture, under its markers (in the same container, after it).
+    flow = createWindFlow(map.getCanvasContainer(), { before: map.getCanvas().nextSibling });
     map.addSource(ROUTE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, attribution: WIND_ATTRIBUTION });
     // The route's wind colours on top of its blue line, under its arrows.
     map.addLayer(
@@ -165,12 +165,16 @@ export function initWind(mapReady, { toast }) {
   }
 
   function drawWind(map) {
-    if (!grid || !flow || !on()) return;
+    // Mid-move the picture would not stay on the map: the next moveend draws it.
+    if (!grid || !flow || !on() || map.isMoving()) return;
     const time = shownTime();
     const { dataStep } = grid;
     const canvas = map.getCanvas();
+    const centre = map.getCenter();
     flow.draw(
       {
+        // The same key keeps the streaks going where they are: only the hour or the forecast changed.
+        key: [centre.lng, centre.lat, map.getZoom(), map.getBearing(), map.getPitch(), canvas.clientWidth, canvas.clientHeight].join(),
         width: canvas.clientWidth,
         height: canvas.clientHeight,
         project: (lng, lat) => {
@@ -183,6 +187,8 @@ export function initWind(mapReady, { toast }) {
         },
       },
       (lat, lng) => windAtSpot(forecast.series, lat, lng, time, dataStep),
+      // The route and its headwind and tailwind colours show through, as the legend has them.
+      { lines: points ? [points.map((p) => [p.lon, p.lat])] : [], width: 10 },
     );
     // The grid points with a forecast, for the tests.
     document.body.dataset.windArrows = String(windArrowFeatures(grid, forecast.series, time).features.length);
@@ -311,7 +317,10 @@ export function initWind(mapReady, { toast }) {
 
   mapReady.then((map) => {
     // The flowing wind no longer fits once the map moves: hidden until it stops.
-    map.on('movestart', () => flow?.hide());
+    map.on('movestart', () => {
+      clearTimeout(settle);
+      flow?.hide();
+    });
     map.on('resize', () => {
       flow?.hide();
       if (!on()) return;

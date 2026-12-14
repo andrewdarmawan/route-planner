@@ -255,6 +255,8 @@ export function createWindForecast({ fetchJson, base = WIND_API_URL, now = () =>
   const known = new Map();
   /** key -> promise, for points being asked about now. */
   const asking = new Map();
+  /** Goes up each time forecasts are read, so a map can tell it has something new to draw. */
+  let revision = 0;
 
   const fresh = (key) => {
     const entry = known.get(key);
@@ -271,6 +273,7 @@ export function createWindForecast({ fetchJson, base = WIND_API_URL, now = () =>
     if (status !== 200) throw new WindError(`Wind forecast request failed: ${status}${json?.reason ? ` (${json.reason})` : ''}`);
     const read = now();
     parseWindResponse(json, cells.length).forEach((series, i) => known.set(cells[i].key, { series, read }));
+    revision++;
   }
 
   return {
@@ -298,6 +301,11 @@ export function createWindForecast({ fetchJson, base = WIND_API_URL, now = () =>
       const results = await Promise.allSettled(waits);
       const failed = results.find((r) => r.status === 'rejected');
       if (failed) throw failed.reason;
+    },
+
+    /** Goes up each time forecasts are read. */
+    get revision() {
+      return revision;
     },
 
     /** How many points are known: for the tests. */

@@ -589,7 +589,8 @@ export async function startLayers({ pmtiles }) {
   const sendLayers = () => {
     sent.layers = {
       op: 'layers',
-      layers: [...onMap.rain, ...onMap.traffic, ...onMap.wind, ...onMap.blossom, ...onMap.autumn, ...onMap.shops],
+      // The wind's layer draws nothing and is at the bottom, so anything else under the mouse is found first.
+      layers: [...onMap.wind, ...onMap.rain, ...onMap.traffic, ...onMap.blossom, ...onMap.autumn, ...onMap.shops],
       hit: [
         ...(onMap.traffic.length ? TRAFFIC_HITS : []),
         ...(onMap.wind.length ? [WIND_LAYER] : []),
@@ -866,15 +867,19 @@ export async function startLayers({ pmtiles }) {
     }
     const time = windTime();
     const { dataStep } = windShown;
-    const key = JSON.stringify([camera, time, dataStep, windForecast.size]);
+    const key = JSON.stringify([camera, time, dataStep, windForecast.revision]);
     if (key === flowDrawn && flow) return;
     flowDrawn = key;
-    if (flow && !flow.isIn(container)) {
+    // Over the map's picture, under anything after it in the same container.
+    const holder = container.querySelector('.maplibregl-canvas-container') ?? container;
+    const picture = holder.querySelector('canvas');
+    if (flow && !flow.isIn(holder)) {
       flow.remove();
       flow = null;
     }
-    flow ??= createWindFlow(container, { before: container.querySelector('.maplibregl-control-container') });
-    flow.draw(cameraView(camera), (lat, lon) => windAtSpot(windForecast.series, lat, lon, time, dataStep));
+    flow ??= createWindFlow(holder, { before: picture?.parentNode === holder ? picture.nextSibling : container.querySelector('.maplibregl-control-container') });
+    // The same view keeps the streaks going where they are: only the hour or the forecast changed.
+    flow.draw({ ...cameraView(camera), key: JSON.stringify(camera) }, (lat, lon) => windAtSpot(windForecast.series, lat, lon, time, dataStep));
   }
 
   async function loadWind() {
@@ -1309,6 +1314,13 @@ export async function startLayers({ pmtiles }) {
             savedStarted = true;
             for (const key of Object.keys(sections)) if (choices[key]) apply(key);
           }
+        }
+        if (!mapPresent) {
+          // The map has gone, and no camera follows: the streaks stop and go with it.
+          flow?.remove();
+          flow = null;
+          camera = null;
+          flowDrawn = '';
         }
         showOrHide();
         break;

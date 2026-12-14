@@ -7,6 +7,9 @@
 // drawn again for the new view, as on Windy. The streaks wait for the map,
 // so nothing is worked out for each frame of a pan.
 //
+// Each streak keeps its last few places and its trail is drawn afresh each
+// step, fainter towards the tail, so nothing builds up on the canvas.
+//
 // The view and the wind are given, so the same code serves the viewer's
 // MapLibre map and Strava's map (where the content script only hears where
 // the map is; see cameraView).
@@ -21,11 +24,15 @@ const PIXELS_PER_MS = 0.13;
 /** About one streak for this many square CSS pixels of map. */
 const AREA_PER_STREAK = 1000;
 const MAX_STREAKS = 4500;
-/** How long a streak lives, in frames, before it starts again somewhere else. */
+/** How long a streak lives, in steps, before it starts again somewhere else. */
 const MIN_AGE = 40;
 const MAX_AGE = 110;
-/** How much of the trail is left after each frame: lower is shorter. */
-const FADE = 0.955;
+/** How many of its last places a streak's trail goes back through. */
+const TRAIL = 20;
+/** The trail is drawn in this many parts, fainter towards its tail. */
+const SHADES = 4;
+/** A step at most this often, in ms (about 60 a second), whatever the display's rate. */
+const STEP_MS = 15;
 /** Below this, in m/s, the air is still enough that no streak is drawn. */
 const STILL = 0.3;
 
@@ -126,8 +133,8 @@ function fieldAt(field, x, y) {
 /**
  * The two canvases over a map, and the streaks' animation.
  *
- * @param {HTMLElement} parent the map's container: the canvases fill it
- * @param {{before?: Element|null}} [options] put the canvases before this child (the map's controls), so those stay on top
+ * @param {HTMLElement} parent where the canvases go: they fill the map's container (the nearest placed parent)
+ * @param {{before?: Node|null}} [options] put the canvases before this child, so it (the map's markers, its controls) stays on top
  */
 export function createWindFlow(parent, { before = null } = {}) {
   const make = (name) => {
@@ -149,11 +156,20 @@ export function createWindFlow(parent, { before = null } = {}) {
 
   let field = null;
   let frame = 0;
+  let lastStep = 0;
   let width = 0;
   let height = 0;
   let ratio = 1;
-  let xs = new Float32Array(0);
-  let ys = new Float32Array(0);
+  let viewKey = null;
+  /** Lines kept clear of the wind (the route), in screen pixels, and how wide. */
+  let cut = null;
+  let count = 0;
+  /** Each streak's last places, oldest first from `start`, `size` of them. */
+  let tx = new Float32Array(0);
+  let ty = new Float32Array(0);
+  let starts = new Uint8Array(0);
+  let sizes = new Uint8Array(0);
+  /** Steps left to live; 0 while its trail shrinks away. */
   let ages = new Uint16Array(0);
   let shown = false;
 
@@ -173,6 +189,20 @@ export function createWindFlow(parent, { before = null } = {}) {
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
     }
+  }
+
+  /** Clear the lines to keep clear (the route), so the map's own colours there show as they are. */
+  function cutOut(ctx) {
+    if (!cut) return;
+    ctx.save();
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = cut.width;
+    ctx.strokeStyle = '#000';
+    ctx.stroke(cut.path);
+    ctx.restore();
   }
 
   function drawWash() {
@@ -196,74 +226,114 @@ export function createWindFlow(parent, { before = null } = {}) {
     // Each grid point is the middle of its pixel in the small picture.
     const scale = field.cell * ratio;
     ctx.drawImage(small, -scale / 2, -scale / 2, field.cols * scale, field.rows * scale);
+    cutOut(ctx);
   }
 
   function place(i) {
-    // A few tries at a spot with wind; else it waits a frame.
+    starts[i] = 0;
+    sizes[i] = 0;
+    ages[i] = 0;
+    // A few tries at a spot with wind; else it tries again next step.
     for (let t = 0; t < 4; t++) {
       const x = Math.random() * width;
       const y = Math.random() * height;
       const at = fieldAt(field, x, y);
       if (at && at.speed >= STILL) {
-        xs[i] = x;
-        ys[i] = y;
+        tx[i * TRAIL] = x;
+        ty[i * TRAIL] = y;
+        sizes[i] = 1;
         ages[i] = MIN_AGE + Math.floor(Math.random() * (MAX_AGE - MIN_AGE));
         return;
       }
     }
-    ages[i] = 0;
   }
 
   function seed() {
-    const count = Math.min(MAX_STREAKS, Math.round((width * height) / AREA_PER_STREAK));
-    xs = new Float32Array(count);
-    ys = new Float32Array(count);
+    count = Math.min(MAX_STREAKS, Math.round((width * height) / AREA_PER_STREAK));
+    tx = new Float32Array(count * TRAIL);
+    ty = new Float32Array(count * TRAIL);
+    starts = new Uint8Array(count);
+    sizes = new Uint8Array(count);
     ages = new Uint16Array(count);
     for (let i = 0; i < count; i++) {
       place(i);
-      // Start part-way through their lives, so they do not all end at once.
-      ages[i] = Math.floor(Math.random() * ages[i]);
+      // Part-way through their lives, so they do not all end at once; never so near the end that one only flickers.
+      if (ages[i]) ages[i] = 8 + Math.floor(Math.random() * (ages[i] - 8));
     }
   }
 
-  // Each step: the old trails fade a little, then every streak moves on and
-  // draws the bit it moved, a dark edge under a white line, as on Windy.
-  function step(ctx) {
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.fillStyle = `rgba(0,0,0,${FADE})`;
-    ctx.fillRect(0, 0, width, height);
-    ctx.globalCompositeOperation = 'source-over';
-    const path = new Path2D();
-    for (let i = 0; i < xs.length; i++) {
-      if (ages[i] === 0) {
+  /** Every streak moves on a step: a new place at its head, or its tail shrinks once it has died. */
+  function advance() {
+    for (let i = 0; i < count; i++) {
+      if (sizes[i] === 0) {
         place(i);
         continue;
       }
-      const at = fieldAt(field, xs[i], ys[i]);
-      if (!at || at.speed < STILL) {
+      if (ages[i] > 0) {
+        const head = i * TRAIL + ((starts[i] + sizes[i] - 1) % TRAIL);
+        const at = fieldAt(field, tx[head], ty[head]);
+        if (at && at.speed >= STILL) {
+          const x = tx[head] + at.dx;
+          const y = ty[head] + at.dy;
+          if (sizes[i] < TRAIL) sizes[i]++;
+          else starts[i] = (starts[i] + 1) % TRAIL;
+          const next = i * TRAIL + ((starts[i] + sizes[i] - 1) % TRAIL);
+          tx[next] = x;
+          ty[next] = y;
+          ages[i]--;
+          continue;
+        }
         ages[i] = 0;
-        continue;
       }
-      const x2 = xs[i] + at.dx;
-      const y2 = ys[i] + at.dy;
-      path.moveTo(xs[i], ys[i]);
-      path.lineTo(x2, y2);
-      xs[i] = x2;
-      ys[i] = y2;
-      ages[i]--;
+      // Dead: the tail catches up with the head, then it starts again elsewhere.
+      starts[i] = (starts[i] + 1) % TRAIL;
+      sizes[i]--;
     }
-    ctx.strokeStyle = 'rgba(20,24,28,0.4)';
-    ctx.lineWidth = 3;
-    ctx.stroke(path);
-    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-    ctx.lineWidth = 1.6;
-    ctx.stroke(path);
   }
 
-  function animate() {
+  /** The trails, drawn afresh: a dark edge under a white line, as on Windy, fainter towards the tail. */
+  function paint(ctx) {
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const paths = Array.from({ length: SHADES }, () => new Path2D());
+    for (let i = 0; i < count; i++) {
+      const n = sizes[i];
+      if (n < 2) continue;
+      const base = i * TRAIL;
+      // Shades counted back from the head, so every trail's head is the brightest.
+      for (let j = 1; j < n; j++) {
+        const back = n - 1 - j;
+        const shade = SHADES - 1 - Math.min(SHADES - 1, Math.floor((back * SHADES) / (TRAIL - 1)));
+        const a = base + ((starts[i] + j - 1) % TRAIL);
+        const b = base + ((starts[i] + j) % TRAIL);
+        paths[shade].moveTo(tx[a], ty[a]);
+        paths[shade].lineTo(tx[b], ty[b]);
+      }
+    }
+    ctx.lineCap = 'round';
+    paths.forEach((path, shade) => {
+      const strength = (shade + 1) / SHADES;
+      ctx.strokeStyle = `rgba(20,24,28,${(0.4 * strength).toFixed(3)})`;
+      ctx.lineWidth = 3;
+      ctx.stroke(path);
+    });
+    paths.forEach((path, shade) => {
+      const strength = (shade + 1) / SHADES;
+      ctx.strokeStyle = `rgba(255,255,255,${(0.95 * strength).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke(path);
+    });
+    cutOut(ctx);
+  }
+
+  function animate(time) {
     frame = 0;
     if (!shown || !field) return;
-    step(trails.getContext('2d'));
+    if (time - lastStep >= STEP_MS) {
+      lastStep = time;
+      advance();
+      paint(trails.getContext('2d'));
+    }
     frame = requestAnimationFrame(animate);
   }
 
@@ -275,14 +345,29 @@ export function createWindFlow(parent, { before = null } = {}) {
   return {
     /**
      * Draw the wind for a view, and set the streaks going.
-     * @param {ReturnType<typeof cameraView>} view
+     * @param {ReturnType<typeof cameraView> & {key?: string}} view a `key` the same as last time keeps the streaks where they are (only the wind changed)
      * @param {(lat: number, lon: number) => {u: number, v: number, speed: number}|null} windAt
+     * @param {{lines?: Array<Array<[number, number]>>, width?: number}} [keepClear] lines of [lng, lat] the wind is not drawn over (the route), and how wide in CSS pixels
      */
-    draw(view, windAt) {
+    draw(view, windAt, keepClear = {}) {
       stopAnimation();
       attach();
-      size(view);
+      const same = view.key !== undefined && view.key === viewKey && width === view.width && height === view.height && count > 0;
+      if (!same) size(view);
+      viewKey = view.key;
       field = screenField(view, windAt);
+      cut = null;
+      if (keepClear.lines?.length) {
+        const path = new Path2D();
+        for (const line of keepClear.lines) {
+          line.forEach(([lng, lat], k) => {
+            const [x, y] = view.project(lng, lat);
+            if (k === 0) path.moveTo(x, y);
+            else path.lineTo(x, y);
+          });
+        }
+        cut = { path, width: keepClear.width ?? 10 };
+      }
       shown = field.any;
       if (!shown) {
         wash.style.opacity = '0';
@@ -290,25 +375,26 @@ export function createWindFlow(parent, { before = null } = {}) {
         return;
       }
       drawWash();
-      const ctx = trails.getContext('2d');
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      ctx.lineCap = 'round';
-      ctx.clearRect(0, 0, width, height);
-      seed();
+      if (!same) seed();
       wash.style.transition = trails.style.transition = 'opacity 0.3s';
       wash.style.opacity = '1';
       trails.style.opacity = '1';
+      const ctx = trails.getContext('2d');
       if (still) {
         // No motion wanted: the streaks drawn once, with their trails.
-        for (let i = 0; i < 30; i++) step(ctx);
+        for (let i = 0; i < TRAIL; i++) advance();
+        paint(ctx);
         return;
       }
+      paint(ctx);
+      lastStep = 0;
       frame = requestAnimationFrame(animate);
     },
 
     /** While the map moves: hidden, as the picture no longer fits. */
     hide() {
       stopAnimation();
+      viewKey = null;
       // At once: the picture no longer fits the map.
       wash.style.transition = trails.style.transition = 'none';
       wash.style.opacity = '0';
@@ -320,6 +406,8 @@ export function createWindFlow(parent, { before = null } = {}) {
       stopAnimation();
       shown = false;
       field = null;
+      viewKey = null;
+      count = 0;
       wash.remove();
       trails.remove();
     },
@@ -329,7 +417,7 @@ export function createWindFlow(parent, { before = null } = {}) {
 
     /** How many streaks there are, for the tests. */
     get streaks() {
-      return shown ? xs.length : 0;
+      return shown ? count : 0;
     },
   };
 }
