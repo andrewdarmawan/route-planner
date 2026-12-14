@@ -68,11 +68,17 @@ export const windArrowName = (band) => `wind-arrow-${band}`;
 
 const round = (value, digits = 4) => Number(value.toFixed(digits));
 
-/** A point of a grid `step` degrees apart: its key and its position. */
+/**
+ * A point of a grid `step` degrees apart: its key and its position. The key
+ * is the position alone: every point of a coarser grid (WIND_DATA_STEP times
+ * a power of two) is also a point of the finest, so zooming in or out reuses
+ * what was read at another zoom.
+ */
 export function gridCell(lat, lon, step = WIND_DATA_STEP) {
   const i = Math.round(lat / step);
   const j = Math.round(lon / step);
-  return { key: `${round(step)}:${i}:${j}`, lat: round(i * step), lon: round(j * step) };
+  const at = { lat: round(i * step), lon: round(j * step) };
+  return { key: `${at.lat}:${at.lon}`, ...at };
 }
 
 /** The spacing of arrows for a map zoom, in degrees: WIND_DATA_STEP times a power of two. */
@@ -205,11 +211,17 @@ export function windAt(series, time) {
   return { u, v, gust, ...fromVector(u, v) };
 }
 
-/** Why the forecast could not be read. `limit` when Open-Meteo says the day's allowance is used up. */
+/**
+ * Why the forecast could not be read. `limit` when Open-Meteo says the day's
+ * allowance is used up; `busy` when it says too many were asked for in the
+ * last minute or hour (it also allows only 600 a minute and 5,000 an hour),
+ * which passes soon.
+ */
 export class WindError extends Error {
-  constructor(message, { limit = false } = {}) {
+  constructor(message, { limit = false, busy = false } = {}) {
     super(message);
     this.limit = limit;
+    this.busy = busy;
   }
 }
 
@@ -234,7 +246,11 @@ export function createWindForecast({ fetchJson, base = WIND_API_URL, now = () =>
 
   async function ask(cells) {
     const { status, json } = await fetchJson(windRequestUrl(base, cells));
-    if (status === 429) throw new WindError('Open-Meteo: too many requests', { limit: true });
+    if (status === 429) {
+      const reason = typeof json?.reason === 'string' ? json.reason : '';
+      const daily = /daily/i.test(reason);
+      throw new WindError(`Open-Meteo: ${reason || 'too many requests'}`, { limit: daily, busy: !daily });
+    }
     if (status !== 200) throw new WindError(`Wind forecast request failed: ${status}${json?.reason ? ` (${json.reason})` : ''}`);
     const read = now();
     parseWindResponse(json, cells.length).forEach((series, i) => known.set(cells[i].key, { series, read }));
@@ -422,14 +438,10 @@ export function routeCells(points) {
     const cell = gridCell(p.lat, p.lon);
     if (inside(cell.lat, cell.lon, WIND_BOUNDS)) cells.set(cell.key, cell);
   };
-  let last = -Infinity;
-  for (const p of points) {
-    if (p.d - last >= 500) {
-      add(p);
-      last = p.d;
-    }
-  }
-  if (points.length) add(points[points.length - 1]);
+  // Every point, not one every so often: routeWind looks up the grid point
+  // nearest the middle of each stretch, and a route that cuts the corner of
+  // a grid square for a few hundred metres would otherwise miss it.
+  for (const p of points) add(p);
   return [...cells.values()];
 }
 

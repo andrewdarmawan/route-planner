@@ -265,7 +265,8 @@
     const zoom = map ? Math.round(map.getZoom() * 10) / 10 : null;
     // The middle of the map, to a tenth of a degree: enough to tell which
     // prefecture is looked at (the autumn colour reports are read by
-    // prefecture), and sent only when it moves that far.
+    // prefecture). The message goes when the zoom or that changes, or when an
+    // edge of the view moves a hundredth of a degree (for the wind arrows).
     const centre = map ? map.getCenter() : null;
     const lng = centre ? Math.floor(centre.lng * 10) / 10 + 0.05 : null;
     const lat = centre ? Math.floor(centre.lat * 10) / 10 + 0.05 : null;

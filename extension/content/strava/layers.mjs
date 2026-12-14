@@ -824,6 +824,8 @@ export async function startLayers({ pmtiles }) {
   let windShown = null;
   let windTimer = null;
   let windSettle = null;
+  /** A retry after Open-Meteo said too many were asked for just now. */
+  let windRetry = null;
   const windTime = () => windChosen ?? sliderTime(Date.now(), 0);
 
   function showWindLabel() {
@@ -857,9 +859,15 @@ export async function startLayers({ pmtiles }) {
       console.error('Route planner: could not load the wind forecast', error);
       if (!choices.wind) return;
       wind.problem.textContent = error?.limit
-        ? "Open-Meteo's free allowance for today is used up. The wind comes back tomorrow."
-        : 'The wind forecast could not be loaded. It is tried again when the map moves.';
+        ? "Open-Meteo's free allowance for today is used up. The wind comes back after 9:00 Japan time."
+        : error?.busy
+          ? 'Open-Meteo has had too many questions in the last minute. The wind is asked for again shortly.'
+          : 'The wind forecast could not be loaded. It is tried again when the map moves.';
       wind.problem.hidden = false;
+      if (error?.busy) {
+        clearTimeout(windRetry);
+        windRetry = setTimeout(loadWind, 61000);
+      }
     }
     if (windShown === grid) drawWind();
   }
@@ -1279,17 +1287,20 @@ export async function startLayers({ pmtiles }) {
         break;
       case 'view': {
         const next = typeof message.zoom === 'number' ? message.zoom : null;
-        // The message also comes when the middle of the map moves a tenth of a degree; the links stay for that.
+        // The message also comes when the map pans; the links stay for that.
         if (next !== zoom) closeSpot();
+        const nextCentre = Number.isFinite(message.lng) && Number.isFinite(message.lat) ? { lon: message.lng, lat: message.lat } : null;
+        // The autumn reports care about the zoom and the middle, to a tenth of a degree, and nothing else.
+        const reportsMoved = next !== zoom || nextCentre?.lon !== centre?.lon || nextCentre?.lat !== centre?.lat;
         zoom = next;
-        centre = Number.isFinite(message.lng) && Number.isFinite(message.lat) ? { lon: message.lng, lat: message.lat } : null;
+        centre = nextCentre;
         viewBounds = Array.isArray(message.bounds) && message.bounds.length === 4 && message.bounds.every(Number.isFinite) ? message.bounds : null;
         showHints();
         if (choices.wind) {
           clearTimeout(windSettle);
           windSettle = setTimeout(loadWind, WIND_SETTLE_MS);
         }
-        if (reportsShown()) {
+        if (reportsShown() && reportsMoved) {
           clearTimeout(reportsTimer);
           reportsTimer = setTimeout(readReports, REPORTS_SETTLE_MS);
         }

@@ -99,6 +99,8 @@ export function initWind(mapReady, { toast }) {
   let settle = null;
   let warned = false;
   let added = false;
+  /** A retry after Open-Meteo said too many were asked for just now. */
+  let retry = null;
 
   const shownTime = () => chosen ?? sliderTime(Date.now(), 0);
   const on = () => toggle.checked;
@@ -114,11 +116,21 @@ export function initWind(mapReady, { toast }) {
     document.body.dataset.wind = 'failed';
     say(
       error?.limit
-        ? "Open-Meteo's free allowance for today is used up. The wind comes back tomorrow."
-        : 'The wind forecast could not be loaded. It is tried again when the map moves.',
+        ? "Open-Meteo's free allowance for today is used up. The wind comes back after 9:00 Japan time."
+        : error?.busy
+          ? 'Open-Meteo has had too many questions in the last minute. The wind is asked for again shortly.'
+          : 'The wind forecast could not be loaded. It is tried again when the map moves.',
     );
-    if (!warned) toast(error?.limit ? "Open-Meteo's free wind forecasts for today are used up." : 'The wind forecast could not be loaded. Check the connection.');
+    if (!warned && !error?.busy) toast(error?.limit ? "Open-Meteo's free wind forecasts for today are used up." : 'The wind forecast could not be loaded. Check the connection.');
     warned = true;
+    if (error?.busy) {
+      clearTimeout(retry);
+      retry = setTimeout(async () => {
+        const map = await mapReady;
+        await loadView(map);
+        await drawRoute(map);
+      }, 61000);
+    }
   }
 
   // ------------------------------------------------------------- the map
@@ -202,10 +214,10 @@ export function initWind(mapReady, { toast }) {
     );
   }
 
-  function describeRide({ summary: s }) {
+  function describeRide({ summary: s }, read) {
     const parts = [`Finish about ${when.format(s.finish)}.`];
     if (s.known === 0) {
-      parts.push('The forecast does not reach that far yet.');
+      parts.push(read ? 'The forecast does not reach that far yet.' : 'The wind forecast could not be read.');
       return parts.join(' ');
     }
     const head = s.share['strong-head'] + s.share.head;
@@ -228,16 +240,18 @@ export function initWind(mapReady, { toast }) {
     const cells = routeCells(points);
     const options = { start: rideStart(), speedKmh: rideSpeed() };
     summary.textContent = 'Reading the forecast along the route…';
+    let read = true;
     try {
       await forecast.load(cells);
     } catch (error) {
+      read = false;
       failed(error);
     }
     if (!on() || !points) return;
     ride = routeWind(points, options, forecast.series);
     map.getSource(ROUTE)?.setData(routeWindFeatures(ride));
     drawKey(ride);
-    summary.textContent = describeRide(ride);
+    summary.textContent = describeRide(ride, read);
     document.body.dataset.windRoute = ride.summary.known > 0 ? 'ready' : 'beyond';
   }
 

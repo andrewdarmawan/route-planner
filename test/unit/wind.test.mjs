@@ -74,6 +74,8 @@ test('grid cells are keyed by step and position, so near points share one', () =
   assert.equal(a.lat, 35.7);
   assert.equal(a.lon, 139.75);
   assert.notEqual(gridCell(35.6812, 139.7671, 0.1).key, a.key);
+  // A coarser grid's point is the same place as the finest grid's, and shares its forecast.
+  assert.equal(gridCell(36, 139.6, 0.4).key, gridCell(36, 139.6).key);
 });
 
 test('arrows are about 90 px apart at any zoom, on a step that doubles', () => {
@@ -251,6 +253,23 @@ test('the grid points a route passes are each listed once', () => {
   assert.ok(cells.length >= 3 && cells.length <= 4, `${cells.length} cells`);
 });
 
+test('a route that cuts the corner of a grid square still gets the wind there', () => {
+  // North-east, just past the corner where four grid squares meet (36.025, 139.075),
+  // so it crosses the north-west square for only about 150 m.
+  const points = [];
+  let d = 0;
+  for (let k = 0; k <= 120; k++) {
+    const lat = 36.0008 + k * 0.0004;
+    const lon = 139.0502 + k * 0.0004;
+    const last = points[points.length - 1];
+    if (last) d += Math.hypot((lat - last.lat) * 111000, (lon - last.lon) * 90000);
+    points.push({ lat, lon, d, line: 0 });
+  }
+  const keys = new Set(routeCells(points).map((c) => c.key));
+  const result = routeWind(points, { start: T0, speedKmh: 20 }, (key) => (keys.has(key) ? steady([[5, 0], [5, 0], [5, 0]])() : undefined));
+  assert.equal(result.summary.share.unknown, 0);
+});
+
 test('words for the wind', () => {
   assert.equal(compass(0), 'N');
   assert.equal(compass(350), 'N');
@@ -304,7 +323,10 @@ test('the forecast store asks only for places it does not have, in batches, and 
 
 test("the forecast store says when Open-Meteo's daily allowance is used up", async () => {
   const forecast = createWindForecast({ fetchJson: async () => ({ status: 429, json: { error: true, reason: 'Daily API request limit exceeded.' } }) });
-  await assert.rejects(forecast.load([gridCell(35, 135)]), (error) => error.limit === true);
+  await assert.rejects(forecast.load([gridCell(35, 135)]), (error) => error.limit === true && error.busy === false);
+  // Too many in the last minute is not the day's allowance: it passes soon.
+  const busy = createWindForecast({ fetchJson: async () => ({ status: 429, json: { error: true, reason: 'Minutely API request limit exceeded. Please try again in one minute.' } }) });
+  await assert.rejects(busy.load([gridCell(35, 135)]), (error) => error.limit === false && error.busy === true);
   const broken = createWindForecast({ fetchJson: async () => ({ status: 500, json: null }) });
   await assert.rejects(broken.load([gridCell(35, 135)]), (error) => error.limit === false && /500/.test(error.message));
   // A failed place is asked about again next time.
