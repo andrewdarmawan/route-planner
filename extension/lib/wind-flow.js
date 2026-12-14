@@ -300,13 +300,18 @@ export function createWindFlow(parent, { before = null } = {}) {
       const n = sizes[i];
       if (n < 2) continue;
       const base = i * TRAIL;
-      // Shades counted back from the head, so every trail's head is the brightest.
+      // Shades counted back from the head, so every trail's head is the brightest. One
+      // line for each run of a shade, not one for each step: far fewer to stroke.
+      let last = -1;
       for (let j = 1; j < n; j++) {
         const back = n - 1 - j;
         const shade = SHADES - 1 - Math.min(SHADES - 1, Math.floor((back * SHADES) / (TRAIL - 1)));
-        const a = base + ((starts[i] + j - 1) % TRAIL);
         const b = base + ((starts[i] + j) % TRAIL);
-        paths[shade].moveTo(tx[a], ty[a]);
+        if (shade !== last) {
+          const a = base + ((starts[i] + j - 1) % TRAIL);
+          paths[shade].moveTo(tx[a], ty[a]);
+          last = shade;
+        }
         paths[shade].lineTo(tx[b], ty[b]);
       }
     }
@@ -330,7 +335,8 @@ export function createWindFlow(parent, { before = null } = {}) {
     frame = 0;
     if (!shown || !field) return;
     if (time - lastStep >= STEP_MS) {
-      lastStep = time;
+      // Steps on a steady beat, whatever the display's rate; after a stall, from now.
+      lastStep = time - lastStep > 4 * STEP_MS ? time : lastStep + STEP_MS;
       advance();
       paint(trails.getContext('2d'));
     }
@@ -360,10 +366,16 @@ export function createWindFlow(parent, { before = null } = {}) {
       if (keepClear.lines?.length) {
         const path = new Path2D();
         for (const line of keepClear.lines) {
+          // Points closer than 2 pixels to the last one kept add nothing but work, each step.
+          let px = NaN;
+          let py = NaN;
           line.forEach(([lng, lat], k) => {
             const [x, y] = view.project(lng, lat);
             if (k === 0) path.moveTo(x, y);
-            else path.lineTo(x, y);
+            else if (k === line.length - 1 || !(Math.abs(x - px) < 2 && Math.abs(y - py) < 2)) path.lineTo(x, y);
+            else return;
+            px = x;
+            py = y;
           });
         }
         cut = { path, width: keepClear.width ?? 10 };

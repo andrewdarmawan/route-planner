@@ -376,7 +376,10 @@ export function initWind(mapReady, { toast }) {
       startInput.min = localInputValue(nextHour(now) - 3600000);
       startInput.max = localInputValue(sliderTime(now, WIND_SLIDER_HOURS + 12));
       if (!startInput.value || rideStart() < now - 3600000) startInput.value = localInputValue(nextHour(now));
-      await drawRoute(await mapReady);
+      const map = await mapReady;
+      // The new route is kept clear of the wind.
+      drawWind(map);
+      await drawRoute(map);
     },
 
     /** What the wind does at a distance along the route, for the readout under the profile; null when off. */
