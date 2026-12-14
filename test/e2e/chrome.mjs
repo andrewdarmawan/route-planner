@@ -359,6 +359,9 @@ try {
       assert.ok(requests.wind.calls > asked, 'Open-Meteo was not asked');
       assert.ok(requests.wind.places <= 400, `${requests.wind.places} places asked about`);
       assert.ok(Number(await data(page, 'windArrows')) > 3);
+      // The wind flows over the map: streaks on a wash of colour.
+      await until(async () => Number(await data(page, 'windStreaks')) > 100, 'no wind streaks on the map');
+      assert.ok(await page.evaluate(() => document.querySelectorAll('#map .route-planner-wind-wash, #map .route-planner-wind-streaks').length === 2));
       assert.match(await page.locator('.maplibregl-ctrl-attrib').innerText(), /Open-Meteo/);
       assert.match(await page.locator('#wind-label').textContent(), /now$/);
       assert.equal(await page.locator('#wind-scale li').count(), 6);
@@ -1123,6 +1126,17 @@ try {
       // The arrows point south, where a north wind blows.
       const rotate = await strava.evaluate(() => window.strava.maps.getMap().queryRenderedFeatures({ layers: ['route-planner-wind'] })[0].properties.to);
       assert.equal(rotate, 180);
+      // The wind flows over Strava's map: the wash and the streaks, drawn by the content script.
+      const flowDrawn = () =>
+        strava.evaluate(() => {
+          const canvas = document.querySelector('[data-route-planner-map] .route-planner-wind-streaks');
+          if (!canvas || canvas.style.opacity !== '1') return 0;
+          const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+          let lit = 0;
+          for (let i = 3; i < data.length; i += 4) if (data[i] > 0) lit++;
+          return lit;
+        });
+      await until(async () => (await flowDrawn()) > 500, 'no wind streaks on Strava\'s map');
 
       // The mouse over an arrow says the wind there.
       const spot = await strava.evaluate(() => {
@@ -1150,6 +1164,7 @@ try {
 
       await panel.getByLabel('Wind forecast', { exact: true }).uncheck();
       await until(async () => (await arrows()) === -1, 'the arrows stayed on the map');
+      assert.equal(await strava.evaluate(() => document.querySelectorAll('.route-planner-wind-streaks').length), 0, 'the streaks stayed on the map');
     } finally {
       await worker.evaluate(() => chrome.storage.local.remove(['stravaLayerUrls', 'stravaLayers'])).catch(() => {});
       await strava.close();

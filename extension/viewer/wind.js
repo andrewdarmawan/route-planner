@@ -62,7 +62,24 @@ export const windBand = (speed) => {
   return band;
 };
 
-export const windArrowName = (band) => `wind-arrow-${band}`;
+/**
+ * The colour of the wash under the flowing wind for a speed in m/s, as
+ * [red, green, blue, opacity 0 to 1]: the speed bands' colours, blended
+ * between the bands, and stronger as the wind is. Still air is barely tinted,
+ * so the map shows through where the wind does not matter.
+ */
+export function windColor(speed) {
+  const s = Math.max(0, Number.isFinite(speed) ? speed : 0);
+  // The middle of each band, then the top of the last.
+  const stops = [1, 3, 5, 7, 9.5, 14];
+  const rgb = WIND_BANDS.map((band) => [1, 3, 5].map((i) => parseInt(band.color.slice(i, i + 2), 16)));
+  let k = 0;
+  while (k < stops.length - 2 && s > stops[k + 1]) k++;
+  const t = Math.min(1, Math.max(0, (s - stops[k]) / (stops[k + 1] - stops[k])));
+  const [r, g, b] = [0, 1, 2].map((c) => Math.round(rgb[k][c] + (rgb[k + 1][c] - rgb[k][c]) * t));
+  const opacity = Math.min(0.5, 0.12 + s * 0.04);
+  return [r, g, b, Math.round(opacity * 100) / 100];
+}
 
 // ------------------------------------------------------------------ the grid
 
@@ -348,21 +365,16 @@ export function windArrowFeatures(grid, seriesOf, time) {
   return { type: 'FeatureCollection', features };
 }
 
-/** The map layer for the arrows. */
-export function windArrowsLayer(id, source) {
+/**
+ * A layer that draws nothing, on the grid points, so the mouse can find the
+ * wind there (on Strava's map, where the flowing wind is drawn off the map).
+ */
+export function windHitLayer(id, source) {
   return {
     id,
-    type: 'symbol',
+    type: 'circle',
     source,
-    layout: {
-      'icon-image': ['concat', 'wind-arrow-', ['to-string', ['get', 'band']]],
-      'icon-rotate': ['get', 'to'],
-      'icon-rotation-alignment': 'map',
-      'icon-size': ['interpolate', ['linear'], ['get', 'speed'], 0, 0.6, 4, 0.85, 12, 1.2],
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-    },
-    paint: { 'icon-opacity': 0.9 },
+    paint: { 'circle-radius': 45, 'circle-opacity': 0, 'circle-stroke-width': 0 },
   };
 }
 

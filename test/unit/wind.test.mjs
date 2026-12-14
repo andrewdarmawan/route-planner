@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  WIND_BANDS,
   WIND_BOUNDS,
   WIND_DATA_STEP,
   WIND_MAX_AGE_MS,
@@ -22,7 +23,8 @@ import {
   stretchAt,
   toVector,
   windArrowFeatures,
-  windArrowsLayer,
+  windColor,
+  windHitLayer,
   windAt,
   windAtSpot,
   windBand,
@@ -189,9 +191,9 @@ test('arrows point where the wind blows, coloured by its speed', () => {
   assert.equal(arrow.properties.to, 135);
   assert.equal(arrow.properties.band, windBand(7));
   assert.equal(arrow.properties.gust, 12);
-  const layer = windArrowsLayer('wind', 'wind');
-  assert.deepEqual(layer.layout['icon-rotate'], ['get', 'to']);
-  assert.equal(layer.layout['icon-rotation-alignment'], 'map');
+  const layer = windHitLayer('wind', 'wind');
+  assert.equal(layer.type, 'circle');
+  assert.equal(layer.paint['circle-opacity'], 0);
   assert.equal(windBand(0), 0);
   assert.equal(windBand(1.9), 0);
   assert.equal(windBand(2), 1);
@@ -341,4 +343,18 @@ test("the forecast store says when Open-Meteo's daily allowance is used up", asy
   await assert.rejects(flaky.load([gridCell(35, 135)]));
   await flaky.load([gridCell(35, 135)]);
   assert.equal(calls, 2);
+});
+
+test('the wash under the flowing wind runs through the bands\' colours and gets stronger with the wind', () => {
+  const hex = (rgb) => `#${rgb.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+  assert.equal(hex(windColor(0).slice(0, 3)), WIND_BANDS[0].color);
+  assert.equal(hex(windColor(5).slice(0, 3)), WIND_BANDS[2].color);
+  assert.equal(hex(windColor(30).slice(0, 3)), WIND_BANDS[5].color);
+  let last = -1;
+  for (const speed of [0, 1, 2, 4, 6, 8, 11, 20]) {
+    const opacity = windColor(speed)[3];
+    assert.ok(opacity >= last && opacity > 0 && opacity <= 0.5, `${speed} m/s`);
+    last = opacity;
+  }
+  assert.deepEqual(windColor(NaN), windColor(0));
 });

@@ -1,9 +1,11 @@
 // The wind layer on the page and the map: its switch, time slider and
-// legend, the arrows, and the headwind and tailwind along the route shown.
+// legend, the flowing wind (see lib/wind-flow.js), and the headwind and
+// tailwind along the route shown.
 // What the forecast is and how the wind is worked out lives in wind.js.
 
 import { $, element, setting, showLegendSection } from './dom.js';
-import { windArrowIcon, windArrowPictures } from '../lib/wind-arrow.js';
+import { createWindFlow } from '../lib/wind-flow.js';
+import { windSwatch } from '../lib/wind-swatch.js';
 import {
   ROUTE_WIND_CLASSES,
   ROUTE_WIND_UNKNOWN,
@@ -21,12 +23,10 @@ import {
   sliderTime,
   stretchAt,
   windArrowFeatures,
-  windArrowsLayer,
   windAtSpot,
   windGrid,
 } from './wind.js';
 
-const ARROWS = 'wind-arrows';
 const ROUTE = 'route-wind';
 /** Wait for the map to stop this long before asking about a new area. */
 const SETTLE_MS = 400;
@@ -83,7 +83,7 @@ export function initWind(mapReady, { toast }) {
   $('wind-scale').replaceChildren(
     ...WIND_BANDS.map((band) => {
       const row = element('li');
-      row.append(windArrowIcon(band.color, 15, 45), element('span', null, band.label), element('small', null, band.note));
+      row.append(windSwatch(band.color), element('span', null, band.label), element('small', null, band.note));
       return row;
     }),
   );
@@ -99,6 +99,8 @@ export function initWind(mapReady, { toast }) {
   let settle = null;
   let warned = false;
   let added = false;
+  /** The flowing wind over the map, once the layer is first switched on. */
+  let flow = null;
   /** A retry after Open-Meteo said too many were asked for just now. */
   let retry = null;
 
@@ -138,11 +140,10 @@ export function initWind(mapReady, { toast }) {
   function addLayers(map) {
     if (added) return;
     added = true;
-    for (const { name, image, ratio } of windArrowPictures()) if (!map.hasImage(name)) map.addImage(name, image, { pixelRatio: ratio });
-    map.addSource(ARROWS, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, attribution: WIND_ATTRIBUTION });
-    map.addSource(ROUTE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-    // The arrows under the route; the route's wind colours on top of its blue line, under its arrows.
-    map.addLayer(windArrowsLayer(ARROWS, ARROWS), map.getLayer('route-casing') ? 'route-casing' : undefined);
+    const container = map.getContainer();
+    flow = createWindFlow(container, { before: container.querySelector('.maplibregl-control-container') });
+    map.addSource(ROUTE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, attribution: WIND_ATTRIBUTION });
+    // The route's wind colours on top of its blue line, under its arrows.
     map.addLayer(
       {
         id: ROUTE,
@@ -163,11 +164,29 @@ export function initWind(mapReady, { toast }) {
     label.textContent = `${when.format(time)} · ${describeAhead(time, now)}`;
   }
 
-  function drawArrows(map) {
-    if (!grid) return;
-    const data = windArrowFeatures(grid, forecast.series, shownTime());
-    map.getSource(ARROWS)?.setData(data);
-    document.body.dataset.windArrows = String(data.features.length);
+  function drawWind(map) {
+    if (!grid || !flow || !on()) return;
+    const time = shownTime();
+    const { dataStep } = grid;
+    const canvas = map.getCanvas();
+    flow.draw(
+      {
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
+        project: (lng, lat) => {
+          const p = map.project([lng, lat]);
+          return [p.x, p.y];
+        },
+        unproject: (x, y) => {
+          const p = map.unproject([x, y]);
+          return [p.lng, p.lat];
+        },
+      },
+      (lat, lng) => windAtSpot(forecast.series, lat, lng, time, dataStep),
+    );
+    // The grid points with a forecast, for the tests.
+    document.body.dataset.windArrows = String(windArrowFeatures(grid, forecast.series, time).features.length);
+    document.body.dataset.windStreaks = String(flow.streaks);
   }
 
   async function loadView(map) {
@@ -175,7 +194,7 @@ export function initWind(mapReady, { toast }) {
     const bounds = map.getBounds();
     grid = windGrid([bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()], map.getZoom());
     zoomHint.hidden = grid.arrows.length > 0;
-    drawArrows(map);
+    drawWind(map);
     if (!grid.cells.length || forecast.has(grid.cells)) return;
     try {
       await forecast.load(grid.cells);
@@ -186,7 +205,7 @@ export function initWind(mapReady, { toast }) {
     } catch (error) {
       failed(error);
     }
-    drawArrows(map);
+    drawWind(map);
   }
 
   // ------------------------------------------------------------- the route
@@ -265,12 +284,13 @@ export function initWind(mapReady, { toast }) {
     clearInterval(timer);
     timer = null;
     if (!showing) {
-      for (const id of [ARROWS, ROUTE]) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+      flow?.remove();
+      for (const id of [ROUTE]) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
       document.body.dataset.wind = 'off';
       return;
     }
     addLayers(map);
-    for (const id of [ARROWS, ROUTE]) map.setLayoutProperty(id, 'visibility', 'visible');
+    for (const id of [ROUTE]) map.setLayoutProperty(id, 'visibility', 'visible');
     warned = false;
     if (document.body.dataset.wind !== 'failed') document.body.dataset.wind = 'loading';
     showLabel();
@@ -290,6 +310,14 @@ export function initWind(mapReady, { toast }) {
   }
 
   mapReady.then((map) => {
+    // The flowing wind no longer fits once the map moves: hidden until it stops.
+    map.on('movestart', () => flow?.hide());
+    map.on('resize', () => {
+      flow?.hide();
+      if (!on()) return;
+      clearTimeout(settle);
+      settle = setTimeout(() => loadView(map), SETTLE_MS);
+    });
     map.on('moveend', () => {
       if (!on()) return;
       clearTimeout(settle);
@@ -301,12 +329,12 @@ export function initWind(mapReady, { toast }) {
     const hours = Math.min(Math.max(Number(slider.value), 0), WIND_SLIDER_HOURS);
     chosen = hours === 0 ? null : sliderTime(Date.now(), hours);
     showLabel();
-    drawArrows(await mapReady);
+    drawWind(await mapReady);
   });
   nowButton.addEventListener('click', async () => {
     chosen = null;
     showLabel();
-    drawArrows(await mapReady);
+    drawWind(await mapReady);
   });
 
   startInput.addEventListener('change', async () => {
@@ -317,7 +345,7 @@ export function initWind(mapReady, { toast }) {
     if (hours >= 0 && hours <= WIND_SLIDER_HOURS) {
       chosen = hours === 0 ? null : start;
       showLabel();
-      drawArrows(map);
+      drawWind(map);
     }
     await drawRoute(map);
   });

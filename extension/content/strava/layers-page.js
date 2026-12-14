@@ -283,6 +283,42 @@
     lastViewSent = view;
     post({ op: 'view', zoom, lng, lat, bounds });
   };
+  // Where the map is, exactly, once it stops: the content script draws the
+  // flowing wind over it from that. While it moves, the wind is hidden. The
+  // page moves this map with a jump for each step of Strava's own camera, so
+  // it is "stopped" once no step has come for a moment.
+  let moving = false;
+  let cameraTimer = null;
+  const sendCamera = () => {
+    cameraTimer = null;
+    moving = false;
+    if (!map) return;
+    try {
+      const centre = map.getCenter();
+      const canvas = map.getCanvas();
+      post({
+        op: 'camera',
+        lng: centre.lng,
+        lat: centre.lat,
+        zoom: map.getZoom(),
+        bearing: map.getBearing(),
+        pitch: map.getPitch(),
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
+      });
+    } catch {
+      // The map has gone with the page.
+    }
+  };
+  const onCamera = () => {
+    if (!moving) {
+      moving = true;
+      post({ op: 'moving' });
+    }
+    clearTimeout(cameraTimer);
+    cameraTimer = setTimeout(sendCamera, 200);
+  };
+
   let viewTimer = null;
   const onMove = () => {
     if (viewTimer) return;
@@ -307,16 +343,28 @@
     const old = map;
     letGo(old);
     old?.off?.('move', onMove);
+    old?.off?.('move', onCamera);
+    old?.off?.('resize', onCamera);
+    try {
+      old?.getContainer?.()?.removeAttribute('data-route-planner-map');
+    } catch {
+      // The old map has gone with the page.
+    }
     map = current;
     lastViewSent = undefined;
     if (map) {
       addProtocol();
       keepInStep();
       map.on('move', onMove);
+      map.on('move', onCamera);
+      map.on('resize', onCamera);
+      // For the content script, which draws the flowing wind in it.
+      map.getContainer().setAttribute('data-route-planner-map', '');
       apply();
     }
     post({ op: 'map', present: Boolean(map) });
     sendView();
+    sendCamera();
   }
 
   // ----------------------------------------------------------- what is under the mouse
@@ -407,6 +455,7 @@
         post({ op: 'map', present: Boolean(map) });
         lastViewSent = undefined;
         sendView();
+        sendCamera();
         break;
       case 'source':
         if (typeof message.id !== 'string' || !message.id.startsWith(PREFIX)) return;
