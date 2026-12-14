@@ -2,7 +2,7 @@
 
 Personal cycling route tools for Firefox and Chrome. The first tool is a GPX viewer: when a `.gpx` file finishes downloading, it opens on a map with distance, climbing and an elevation profile. No upload and no extra clicks.
 
-It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, mark convenience stores and michi-no-eki, show where cherry blossom should be at its best and how the autumn leaves are reported today, and open Google Street View or Google Maps at any spot on the map. On Strava's route builder and other map pages it puts the same traffic, rain, shops, blossom and autumn colours layers on Strava's own map, and adds a **Google Maps here** button.
+It can also colour main roads by how much traffic they carry, show the rain radar with the next hour's forecast, show the wind forecast for the next three days and the headwind and tailwind along a route, mark convenience stores and michi-no-eki, show where cherry blossom should be at its best and how the autumn leaves are reported today, and open Google Street View or Google Maps at any spot on the map. On Strava's route builder and other map pages it puts the same traffic, rain, wind, shops, blossom and autumn colours layers on Strava's own map, and adds a **Google Maps here** button.
 
 ## Try it
 
@@ -33,6 +33,7 @@ It stays installed when Chrome restarts. After pulling a newer version, run the 
 - Reads files in the encoding they declare, so Japanese names in Shift_JIS or EUC-JP files come out right.
 - Colours main roads by vehicles per day when **Traffic** is switched on (see [Traffic layer](#traffic-layer)).
 - Shows the rain radar for Japan when **Rain** is switched on, for the past hour and the next (see [Rain layer](#rain-layer)).
+- Shows the wind forecast for the next three days when **Wind** is switched on, and colours the route by headwind and tailwind for a start time and speed you choose (see [Wind layer](#wind-layer)).
 - Marks convenience stores and michi-no-eki when **Shops** is switched on (see [Shops layer](#shops-layer)).
 - Marks cherry blossom spots when **Blossom** is switched on, as they should look on a day you choose (see [Blossom layer](#blossom-layer)), and, when **Autumn** is, a maple leaf for each place that reports its autumn colours on tenki.jp, coloured by what it reported today (see [Autumn colours](#autumn-colours)).
 - Offers **Street View here** and **Google Maps here** when you click the map (see [Street View](#street-view) and [Google Maps here](#google-maps-here)).
@@ -91,6 +92,25 @@ What to keep in mind:
 - **The forecast can be five minutes short.** JMA publishes a new measurement a minute or so before the forecast that goes with it, so the slider sometimes reaches 55 minutes ahead until the next refresh.
 - **JMA has pictures at every second zoom level only.** At the levels in between, the viewer cuts them out of the next level out, so the rain looks a little coarser there.
 - **Zoomed in past about 150 km across, the pictures do not get sharper.** Each rain cell is then drawn as a visible square, which is honest about how fine the data is.
+
+## Wind layer
+
+Switch **Wind** on in the toolbar to draw arrows for the wind over the map. Each arrow points where the wind blows, and its colour and size say how strong it is: calm (under 2 m/s), light, moderate, fresh, strong, and very strong (11 m/s and over). The slider steps through the forecast an hour at a time for the next three days, and **Now** goes back to the hour now. Click the map for the wind at that spot in words, for example "5.0 m/s (18 km/h) from the NW, gusts 11 m/s".
+
+With a route open, the legend also shows **Along your route**. Pick when you set off and your average speed (22 km/h at first, and kept for next time; count stops in it), and the route is coloured stretch by stretch by the wind you meet there at the time you get there:
+
+- dark red, a strong headwind (3 m/s or more in your face), and orange, a headwind (1 to 3 m/s);
+- grey, little either way, which includes wind from the side;
+- light blue, a tailwind (1 to 3 m/s), and dark blue, a strong one.
+
+Under it are your finish time, how much of the way is into the wind and how much with it, the strongest headwind and where, the strongest gusts, and how much has a strong wind from the side. Moving over the profile or the route adds the wind there to the readout. Changing the start time also moves the arrows to that hour, so the map shows what you set off into. Stretches you would reach after the forecast ends are drawn pale grey and left out of the numbers.
+
+Notes on the data:
+
+- **The forecast is [Open-Meteo](https://open-meteo.com/)'s.** It is free for personal, non-commercial use and needs no key. Over Japan its default forecast gives the wind of the Japan Meteorological Agency's MSM model, which has a point every 5 km, is run every three hours and reaches about four days ahead. MSM has no gusts, so Open-Meteo fills those in from other models. This was checked live on 2026-12-14: Open-Meteo's wind over Tokyo matched its `jma_msm` model hour for hour, and that model alone gave no gusts. Further ahead than MSM reaches, Open-Meteo uses other models.
+- **The wind is 10 m above open ground.** In a valley, a town or a forest it is usually weaker at your height, and on a ridge or by the sea it can be stronger.
+- **Open-Meteo allows about 10,000 places a day** to be asked about, counting each place in a request. The arrows are on a grid of at most 300 places for any view (every 5 km when zoomed in, further apart when zoomed out, and only over Japan), and each place's forecast is kept for an hour, so moving the map back over an area, in the same tab, asks for nothing new (a new viewer tab starts afresh). A route asks about each 5 km square it passes through. Open-Meteo also allows only 600 places a minute: zooming out quickly over a wide area can reach that, and then the legend says so and asks again a minute later by itself. If the day's allowance is used up, the legend says so; it comes back at 9:00 Japan time (midnight UTC).
+- The layer looks for a fresher forecast every ten minutes while it is on, and only for places older than an hour.
 
 ## Shops layer
 
@@ -167,6 +187,7 @@ On Strava's map pages (the route builder at `https://www.strava.com/maps/create`
 
 - **Road traffic**: main roads coloured by vehicles a day, with expressways dashed. On Strava's map each road is a see-through line of round dots down its middle, so the road, your route and the heatmap show between the dots. **Draw as** offers two more looks, both from zoom 12 with one line down the middle further out: **Dotted pair**, a line of dots on each side of the road, and **Lines**, a thin solid line on each side (the look of versions 0.11 to 0.13). The **Strength** slider sets how strong they look, and the **Colour** buttons pick pink (the first choice, which stands apart from Strava's blue heatmap and orange route), purple, green, brown or black. Hover over a road to see its name and count. The tiles come from one large file on shi-works.com, read a piece at a time. Its server sometimes answers the first request in a while with the whole file instead of the piece asked for; since version 0.17 that answer is stopped and the piece asked for again, so the roads no longer fail to load or drop out of an area while you move the map.
 - **Rain radar**: JMA's rain for the past hour and the next hour's forecast, with a time slider and **Now** to jump back to the newest picture. It refreshes every 2½ minutes while on.
+- **Wind forecast**: the wind arrows of the [Wind layer](#wind-layer), with the same three-day time slider. Hover over an arrow for the speed, direction and gusts. The headwind and tailwind along a route are in the viewer only, for now: open the route's GPX there.
 - **Shops**: convenience stores (a letter per chain) and michi-no-eki. Hover over a badge to see its name and opening hours.
 - **Cherry blossom**: cherry spots, coloured by how they look on the day chosen (today unless you pick another), with how many are in full bloom. Hover over a dot for its name, stage and usual dates.
 - **Autumn colours**: a maple leaf for each place near the middle of the map that reports to tenki.jp, coloured by what it reported today. Hover over a leaf for its name, state and usual best weeks (see [Autumn colours](#autumn-colours)).
@@ -211,6 +232,7 @@ This was checked on Strava's real pages on 2026-12-01, signed out, in Chromium: 
 - The first time the shops layer is switched on, the viewer downloads one file for all of Japan from `raw.githubusercontent.com` (this repository's `data` branch). GitHub sees that request, but nothing in it says which area you are looking at.
 - The first time the blossom layer is switched on, the viewer downloads two files for all of Japan from the same place. Again nothing in the request says which area you are looking at, or which day. The weather agency and the elevation tiles are only read by the jobs that build those files, never by the viewer.
 - While the autumn layer is switched on, the viewer, or on Strava the extension's background script, reads tenki.jp's autumn colour pages for the prefecture in the middle of the map, and asks the Geospatial Information Authority of Japan (`mreversegeocoder.gsi.go.jp`) which prefecture a point is in, and, for the rare place missing from tenki.jp's map, where its address is (`msearch.gsi.go.jp`). The point sent is the middle of a square of about 10 km, or near one of its corners where the middle is at sea, not the exact place you are looking at. tenki.jp sees which prefecture you are looking at; GSI sees that square and those few addresses. What is read is kept in the extension's storage on your computer. Nothing is requested from either while the layer is off.
+- While the wind layer is switched on, the viewer, or on Strava the extension's background script, asks `api.open-meteo.com` for the forecast at points on a 5 km grid (or coarser, zoomed out) over the area on screen, and along the route open in the viewer. Open-Meteo sees those points, and so roughly where you are looking and where the route goes, but not the route itself or its times. Nothing is requested from it while the layer is off.
 - While the rain layer is switched on, the viewer requests rain pictures and their time list from `www.jma.go.jp`, the Japan Meteorological Agency, which then sees the area too. Nothing is requested from it while the layer is off.
 - Requests for OpenStreetMap tiles carry the header `User-Agent: RoutePlannerTools/<version> (+https://github.com/andrewdarmawan/route-planner)` instead of the browser's own. OpenStreetMap's [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) asks apps to identify themselves this way, and refuses tiles otherwise. Only the viewer's own requests are changed.
 - **Open in Strava** sends the route to Strava only when you click it. The extension hands the route only to the Strava tab that button opened. Inside that tab it passes the route to Strava's page as a message, so scripts running on Strava's page could see it too.
@@ -228,6 +250,7 @@ The map shows the credit for whatever is on screen, in its bottom right corner.
 - The traffic layer is credited as 「出典：国土交通省 令和3年度 全国道路・街路交通情勢調査」 with a note that the tiles were converted by shiwaku and are shown processed, which is what the Public Data License asks for.
 - The shops layer is credited as © OpenStreetMap contributors, linked to OpenStreetMap's copyright page, as its Open Database License asks. The data file on the `data` branch carries the same notice.
 - The blossom and autumn layers are credited three ways: © OpenStreetMap contributors for the spots; 「出典：気象庁ホームページ「生物季節観測の情報」を加工して表示」 for the dates, which JMA's terms ask for; and 「標高：国土地理院 標高タイルを加工して作成」 for the heights. The data files on the `data` branch carry the same notices.
+- The wind layer is credited as "Wind: Open-Meteo.com (JMA MSM), CC BY 4.0", which Open-Meteo's [licence](https://open-meteo.com/en/licence) asks for.
 - The rain layer is credited as 「出典：気象庁ホームページ「雨雲の動き」を加工して表示」. JMA's [terms](https://www.jma.go.jp/jma/kishou/info/coment.html) ask for the source to be named and for a note when the content is processed, and drawing it see-through over another map is treated as that here.
 
 ## Chrome
@@ -307,7 +330,9 @@ The blossom and autumn layers read two files, whose addresses are in `extension/
 
 The rain layer has the same kind of override: `localStorage.setItem('rain-url', 'https://…')` replaces `https://www.jma.go.jp/bosai/jmatile/data/nowc`. The end-to-end test uses it to stand in for JMA with its own time lists and tiles.
 
-On Strava's pages the layers read their addresses from the extension's storage instead: `stravaLayerUrls` in `storage.local`, as `{traffic, rain, shops, seasonsSpots, seasonsDates}`. The Chrome end-to-end test sets it to its own stand-ins.
+The wind layer's override is `localStorage.setItem('wind-url', 'https://…/v1/forecast')`, which replaces Open-Meteo's forecast address. The test website stands in with a steady north wind.
+
+On Strava's pages the layers read their addresses from the extension's storage instead: `stravaLayerUrls` in `storage.local`, as `{traffic, rain, shops, seasonsSpots, seasonsDates, reports, geocoder, reverseGeocoder, wind}`. The Chrome end-to-end test sets it to its own stand-ins.
 
 ### Layout
 
@@ -331,6 +356,9 @@ extension/
   viewer/overlays.js     the traffic switch and legend, and the popup for a clicked spot
   viewer/rain.js         the rain layer: where its pictures come from and how its times are read
   viewer/rain-layer.js   the rain switch, time slider and legend, and loading the pictures
+  viewer/wind.js         the wind layer: the forecast, the grid of places asked about, and the wind along a route
+  viewer/wind-layer.js   the wind switch, time slider, legend, arrows and route colours
+  lib/wind-arrow.js      the wind arrow, as a picture for the maps and as SVG for the legends
   viewer/shops.js        the shops layer: its kinds of place, chains and badges, and reading the data file
   viewer/shops-layer.js  the shops switch, legend and badges on the map
   viewer/seasons.js      the blossom and autumn layers: which trees count, dates for a spot, how a spot looks on a day
@@ -359,6 +387,7 @@ test/
 - The automated tests give the shops layer a small made-up data file. The real data (about 50,000 places) was built and looked at in the viewer by hand on 2026-12-01 (see [Shops layer](#shops-layer)).
 - The automated tests give the blossom layer small made-up data files, and test the reading of the weather agency's pages against pages written to match the real ones. The real pages, the real elevation tiles and the real OpenStreetMap extract were first read by the build jobs on 2026-12-01: 58 cities for cherry, 51 for maple and 47 for ginkgo, and all but two spots got a height. The review of that change checked the dates, the cities' positions and a sample of heights against the sources, went through the spots' names, and looked at the real data in the viewer in Chromium (see [Blossom layer](#blossom-layer)).
 - The automated tests read the autumn colour reports from made-up pages in tenki.jp's layout. The reading was checked against the live pages by hand on 2026-12-01 (see [Autumn colours](#autumn-colours)).
+- The automated tests use a stand-in for Open-Meteo that gives a steady north wind. The real forecast was read by hand on 2026-12-14; the container the layer was built in had used up its own daily allowance with Open-Meteo, so the layer itself has not drawn real wind yet (see [Wind layer](#wind-layer)).
 - The automated tests use a stand-in for JMA's site. The rain layer was checked against the real one by hand on 2026-12-01 (see [Rain layer](#rain-layer)).
 - **Google Maps here** on Strava was checked on the real pages signed out, in Chromium. The signed-in pages and Firefox have only been tested on a stand-in for Strava's page (see [Google Maps here](#google-maps-here)).
 - OpenStreetMap asks that its tiles are not downloaded in bulk. The viewer only loads what is on screen, so this is fine for looking at routes.

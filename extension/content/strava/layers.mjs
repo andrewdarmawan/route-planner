@@ -1,5 +1,5 @@
 // The viewer's map layers on Strava's map pages: road traffic, the rain
-// radar with its time slider, shops, and cherry blossom and autumn colours. Loaded by layers.js in the
+// radar with its time slider, the wind forecast, shops, and cherry blossom and autumn colours. Loaded by layers.js in the
 // extension's content-script world.
 //
 // How it fits together:
@@ -52,6 +52,19 @@ import { SEASON_KINDS, SEASON_LAYERS, SEASONS_ATTRIBUTION, aboutDay, describeSpo
 import { SHOPS_MIN_ZOOM, drawBadge, iconName, shopsLayer } from '../../viewer/shops-layer.js';
 import { SHOPS_ATTRIBUTION, describeShop, readShops, shopBadges, shopsDataDate } from '../../viewer/shops.js';
 import {
+  WIND_ATTRIBUTION,
+  WIND_BANDS,
+  WIND_SLIDER_HOURS,
+  createWindForecast,
+  describeAhead,
+  describeWind,
+  sliderTime,
+  windArrowFeatures,
+  windArrowsLayer,
+  windGrid,
+} from '../../viewer/wind.js';
+import { windArrowIcon, windArrowPictures } from '../../lib/wind-arrow.js';
+import {
   TRAFFIC_ATTRIBUTION,
   TRAFFIC_BESIDE_HIT_LAYERS,
   TRAFFIC_COLOURS,
@@ -75,7 +88,14 @@ const SOURCES = {
   rain: `${LAYER_PREFIX}rain`,
   shops: `${LAYER_PREFIX}shops`,
   blossom: `${LAYER_PREFIX}blossom`,
+  wind: `${LAYER_PREFIX}wind`,
 };
+/** The wind arrows: their layer has their source's name. */
+const WIND_LAYER = SOURCES.wind;
+/** Wait for the map to stop this long before asking about the wind for a new area. */
+const WIND_SETTLE_MS = 400;
+/** How often to look again while the wind is on: a stale forecast is read again, and "now" moves on. */
+const WIND_REFRESH_MS = 10 * 60 * 1000;
 const RAIN_LAYER = `${LAYER_PREFIX}rain`;
 /** Autumn colours, what the places report today (tenki.jp): its source and its layer. */
 const REPORTS_LAYER = `${LAYER_PREFIX}autumn-reports`;
@@ -92,6 +112,7 @@ const RAIN_OPACITY = 0.6;
 const TILE = 256;
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+const windWhen = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 const number = (value, digits = 0) => value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 /** A 1×1 see-through PNG, the answer where there is no rain picture. */
@@ -162,7 +183,7 @@ class BackgroundSource {
 export async function startLayers({ pmtiles }) {
   const stored = await ext.storage.local.get([LAYER_CHOICES_KEY, LAYER_URLS_KEY]);
   const urls = layerUrls(stored[LAYER_URLS_KEY]);
-  const choices = { traffic: false, rain: false, shops: false, blossom: false, autumn: false, open: false, ...(stored[LAYER_CHOICES_KEY] ?? {}) };
+  const choices = { traffic: false, rain: false, wind: false, shops: false, blossom: false, autumn: false, open: false, ...(stored[LAYER_CHOICES_KEY] ?? {}) };
   // Up to version 0.9 blossom and autumn colours were one layer, "seasons".
   // Autumn is left off: it now reads tenki.jp, which should only start when asked for.
   if (choices.seasons) choices.blossom = true;
@@ -177,6 +198,8 @@ export async function startLayers({ pmtiles }) {
 
   let mapPresent = false;
   let zoom = null;
+  /** The edges of the view, [west, south, east, north], once the page has said. */
+  let viewBounds = null;
   /** What the page has been sent, to send again if its script starts late. */
   const sent = { sources: new Map(), images: new Map(), layers: null };
   let revision = 0;
@@ -240,6 +263,10 @@ export async function startLayers({ pmtiles }) {
     .rain-time button { padding: 2px 6px; font-size: 12px; box-shadow: none; }
     .rain-label { font-size: 12px; font-variant-numeric: tabular-nums; }
     .rain-label.forecast { color: #0041ff; }
+    .wind-label { font-size: 12px; font-variant-numeric: tabular-nums; }
+    .wind-key { grid-template-columns: 1fr 1fr; font-size: 11px; gap: 2px 6px; }
+    .wind-key li { gap: 4px; white-space: nowrap; }
+    .wind-key svg { flex: none; }
     .strength { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: #5f666d; }
     .strength input { flex: 1; min-width: 0; accent-color: var(--traffic, #b8166f); }
     .strength select { flex: 1; min-width: 0; font: inherit; font-size: 12px; }
@@ -266,7 +293,7 @@ export async function startLayers({ pmtiles }) {
   const box = element('div', 'box');
   const opener = element('button', null, 'Layers');
   opener.type = 'button';
-  opener.title = 'Road traffic, rain radar, shops, and cherry blossom and autumn leaves on this map. Alt-click the map for Street View (added by Route planner tools)';
+  opener.title = 'Road traffic, rain radar, wind forecast, shops, and cherry blossom and autumn leaves on this map. Alt-click the map for Street View (added by Route planner tools)';
   opener.setAttribute('aria-expanded', 'false');
   const panel = element('div', 'panel');
   panel.hidden = true;
@@ -387,6 +414,32 @@ export async function startLayers({ pmtiles }) {
     rain.detail.append(credit(RAIN_ATTRIBUTION));
   }
 
+  // Wind: a time slider over the next three days, and the speed bands.
+  const wind = layerSection('wind', 'Wind forecast');
+  const windSlider = element('input');
+  windSlider.type = 'range';
+  windSlider.min = '0';
+  windSlider.max = String(WIND_SLIDER_HOURS);
+  windSlider.value = '0';
+  windSlider.setAttribute('aria-label', 'Wind forecast time');
+  const windNow = element('button', null, 'Now');
+  windNow.type = 'button';
+  windNow.title = 'Show the wind now';
+  windNow.disabled = true;
+  const windLabel = element('div', 'wind-label', '');
+  {
+    const row = element('div', 'rain-time');
+    row.append(windSlider, windNow);
+    const key = element('ul', 'wind-key');
+    WIND_BANDS.forEach((band, i) => {
+      const item = element('li');
+      item.append(windArrowIcon(band.color, 12 + i, 45), element('span', null, band.label), element('small', null, band.note));
+      key.append(item);
+    });
+    wind.detail.prepend(windLabel, row, key, element('p', 'note', 'Arrows point where the wind blows, 10 m above the ground, from the weather agency\'s 5 km model.'));
+    wind.detail.append(credit(WIND_ATTRIBUTION));
+  }
+
   // Shops legend.
   const shops = layerSection('shops', 'Shops');
   const shopsDate = element('p', 'note');
@@ -468,7 +521,7 @@ export async function startLayers({ pmtiles }) {
     autumn.detail.append(reportsAllow, reportsNote, credit(REPORTS_ATTRIBUTION));
   }
 
-  const sections = { traffic, rain, shops, ...Object.fromEntries(SEASON_LAYERS.map((layer) => [layer.id, seasonParts[layer.id].section])), autumn };
+  const sections = { traffic, rain, wind, shops, ...Object.fromEntries(SEASON_LAYERS.map((layer) => [layer.id, seasonParts[layer.id].section])), autumn };
   const altKey = /Mac/i.test(navigator.platform) ? 'Option' : 'Alt';
   panel.append(element('p', 'hint', `${altKey}-click the map for Street View or Google Maps at that spot, without adding a route point.`));
 
@@ -523,18 +576,21 @@ export async function startLayers({ pmtiles }) {
     traffic.hint.hidden = !(zoom !== null && zoom < TRAFFIC_MIN_ZOOM);
     shops.hint.textContent = 'Zoom in to see the shops.';
     shops.hint.hidden = !(zoom !== null && zoom < SHOPS_MIN_ZOOM);
+    wind.hint.textContent = 'Move the map over Japan to see the wind.';
+    wind.hint.hidden = !(windShown && windShown.arrows.length === 0);
   };
 
   // ----------------------------------------------------------- the layers
 
   /** Layer definitions per layer, bottom first; sent together. */
-  const onMap = { rain: [], traffic: [], blossom: [], autumn: [], shops: [] };
+  const onMap = { rain: [], traffic: [], wind: [], blossom: [], autumn: [], shops: [] };
   const sendLayers = () => {
     sent.layers = {
       op: 'layers',
-      layers: [...onMap.rain, ...onMap.traffic, ...onMap.blossom, ...onMap.autumn, ...onMap.shops],
+      layers: [...onMap.rain, ...onMap.traffic, ...onMap.wind, ...onMap.blossom, ...onMap.autumn, ...onMap.shops],
       hit: [
         ...(onMap.traffic.length ? TRAFFIC_HITS : []),
+        ...(onMap.wind.length ? [WIND_LAYER] : []),
         ...onMap.blossom.map((layer) => layer.id),
         ...(onMap.autumn.length ? [REPORTS_LAYER] : []),
         ...(onMap.shops.length ? [SHOPS_LAYER] : []),
@@ -747,6 +803,95 @@ export async function startLayers({ pmtiles }) {
   document.addEventListener('visibilitychange', recheckReports);
   addEventListener('focus', recheckReports);
 
+  // Wind: Open-Meteo's forecast at points on a grid, read through the
+  // background script and kept an hour (see viewer/wind.js).
+  const windForecast = createWindForecast({
+    base: urls.wind,
+    fetchJson: async (url) => {
+      const answer = await fetchLayer({ url });
+      let json = null;
+      try {
+        json = JSON.parse(new TextDecoder().decode(answer.data));
+      } catch {
+        json = null;
+      }
+      return { status: answer.status, json };
+    },
+  });
+  /** The hour shown, or null to follow the hour now. */
+  let windChosen = null;
+  /** The grid of arrows on the map. */
+  let windShown = null;
+  let windTimer = null;
+  let windSettle = null;
+  /** A retry after Open-Meteo said too many were asked for just now. */
+  let windRetry = null;
+  const windTime = () => windChosen ?? sliderTime(Date.now(), 0);
+
+  function showWindLabel() {
+    const time = windTime();
+    const now = Date.now();
+    windSlider.value = String(Math.round((time - sliderTime(now, 0)) / 3600000));
+    windNow.disabled = windChosen === null;
+    windLabel.textContent = `${windWhen.format(time)} · ${describeAhead(time, now)}`;
+  }
+
+  function drawWind() {
+    if (!choices.wind || !windShown) return;
+    sendSource(SOURCES.wind, { type: 'geojson', data: windArrowFeatures(windShown, windForecast.series, windTime()), attribution: WIND_ATTRIBUTION });
+    if (!onMap.wind.length) {
+      onMap.wind = [windArrowsLayer(WIND_LAYER, SOURCES.wind)];
+      sendLayers();
+    }
+  }
+
+  async function loadWind() {
+    if (!choices.wind || !viewBounds) return;
+    const grid = windGrid(viewBounds, zoom ?? 5);
+    windShown = grid;
+    showHints();
+    drawWind();
+    if (!grid.cells.length || windForecast.has(grid.cells)) return;
+    try {
+      await windForecast.load(grid.cells);
+      wind.problem.hidden = true;
+    } catch (error) {
+      console.error('Route planner: could not load the wind forecast', error);
+      if (!choices.wind) return;
+      wind.problem.textContent = error?.limit
+        ? "Open-Meteo's free allowance for today is used up. The wind comes back after 9:00 Japan time."
+        : error?.busy
+          ? 'Open-Meteo has had too many questions in the last minute. The wind is asked for again shortly.'
+          : 'The wind forecast could not be loaded. It is tried again when the map moves.';
+      wind.problem.hidden = false;
+      if (error?.busy) {
+        clearTimeout(windRetry);
+        windRetry = setTimeout(loadWind, 61000);
+      }
+    }
+    if (windShown === grid) drawWind();
+  }
+
+  async function startWind() {
+    for (const { name, image, ratio } of windArrowPictures()) {
+      if (!sent.images.has(name)) sendImage(name, { width: image.width, height: image.height, data: image.data, pixelRatio: ratio });
+    }
+    showWindLabel();
+    await loadWind();
+  }
+
+  windSlider.addEventListener('input', () => {
+    const hours = Math.min(Math.max(Number(windSlider.value), 0), WIND_SLIDER_HOURS);
+    windChosen = hours === 0 ? null : sliderTime(Date.now(), hours);
+    showWindLabel();
+    drawWind();
+  });
+  windNow.addEventListener('click', () => {
+    windChosen = null;
+    showWindLabel();
+    drawWind();
+  });
+
   // Shops: one file for all of Japan, downloaded once a visit.
   let shopsLoading = null;
   async function startShops() {
@@ -946,6 +1091,7 @@ export async function startLayers({ pmtiles }) {
   const starters = {
     traffic: startTraffic,
     rain: refreshRain,
+    wind: startWind,
     shops: startShops,
     ...Object.fromEntries(SEASON_LAYERS.map((layer) => [layer.id, () => startSeasons(layer.id)])),
     autumn: async () => {},
@@ -962,6 +1108,12 @@ export async function startLayers({ pmtiles }) {
     if (!on) {
       onMap[key] = [];
       sendLayers();
+      if (key === 'wind') {
+        clearInterval(windTimer);
+        windTimer = null;
+        windShown = null;
+        showHints();
+      }
       if (key === 'rain') {
         clearInterval(rainTimer);
         rainTimer = null;
@@ -977,6 +1129,16 @@ export async function startLayers({ pmtiles }) {
       if (key === 'rain') {
         clearInterval(rainTimer);
         rainTimer = setInterval(refreshRain, RAIN_REFRESH_MS);
+      }
+      if (key === 'wind') {
+        clearInterval(windTimer);
+        windTimer = setInterval(() => {
+          if (document.hidden || !choices.wind) return;
+          // A chosen hour that has gone by gives way to now.
+          if (windChosen !== null && windChosen < sliderTime(Date.now(), 0)) windChosen = null;
+          showWindLabel();
+          loadWind();
+        }, WIND_REFRESH_MS);
       }
     } catch (error) {
       console.error(`Route planner: could not load the ${key} layer`, error);
@@ -1030,6 +1192,14 @@ export async function startLayers({ pmtiles }) {
       tip.append(element('div', null, `${report.status} (${report.word})`));
       tip.append(element('div', null, `${report.when} by the place itself, on tenki.jp`));
       if (report.usual) tip.append(element('div', null, report.usual));
+    } else if (feature.layer === WIND_LAYER) {
+      const { speed, from, gust } = feature.properties ?? {};
+      if (!Number.isFinite(speed) || !Number.isFinite(from)) {
+        tip.hidden = true;
+        return;
+      }
+      tip.append(element('strong', null, `Wind, ${windWhen.format(windTime())}`));
+      tip.append(element('div', null, describeWind({ speed, from, gust: Number.isFinite(gust) ? gust : null })));
     } else if (feature.layer === SHOPS_LAYER) {
       const shop = describeShop(feature.properties);
       tip.append(element('strong', null, shop.title));
@@ -1117,12 +1287,20 @@ export async function startLayers({ pmtiles }) {
         break;
       case 'view': {
         const next = typeof message.zoom === 'number' ? message.zoom : null;
-        // The message also comes when the middle of the map moves a tenth of a degree; the links stay for that.
+        // The message also comes when the map pans; the links stay for that.
         if (next !== zoom) closeSpot();
+        const nextCentre = Number.isFinite(message.lng) && Number.isFinite(message.lat) ? { lon: message.lng, lat: message.lat } : null;
+        // The autumn reports care about the zoom and the middle, to a tenth of a degree, and nothing else.
+        const reportsMoved = next !== zoom || nextCentre?.lon !== centre?.lon || nextCentre?.lat !== centre?.lat;
         zoom = next;
-        centre = Number.isFinite(message.lng) && Number.isFinite(message.lat) ? { lon: message.lng, lat: message.lat } : null;
+        centre = nextCentre;
+        viewBounds = Array.isArray(message.bounds) && message.bounds.length === 4 && message.bounds.every(Number.isFinite) ? message.bounds : null;
         showHints();
-        if (reportsShown()) {
+        if (choices.wind) {
+          clearTimeout(windSettle);
+          windSettle = setTimeout(loadWind, WIND_SETTLE_MS);
+        }
+        if (reportsShown() && reportsMoved) {
           clearTimeout(reportsTimer);
           reportsTimer = setTimeout(readReports, REPORTS_SETTLE_MS);
         }

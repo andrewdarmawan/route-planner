@@ -540,6 +540,45 @@ try {
     await closeTabAndReturn(siteHandle);
   });
 
+  await step('the wind layer asks Open-Meteo only when switched on, draws arrows, and colours the route by headwind and tailwind', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${viewerOrigin}/viewer/index.html`);
+    // Point the layer at the test website instead of Open-Meteo.
+    await driver.executeScript("localStorage.setItem('wind-url', arguments[0])", `${site}open-meteo/v1/forecast`);
+    await driver.navigate().refresh();
+    try {
+      await driver.findElement(By.id('file-input')).sendKeys(fixture);
+      await driver.wait(until.elementLocated(By.css('body[data-route="ready"]')), 10000);
+      const data = (name) => driver.executeScript('return document.body.dataset[arguments[0]]', name);
+      const asked = requests.wind.calls;
+      await driver.sleep(1000);
+      assert.equal(requests.wind.calls, asked, 'Open-Meteo was asked before the layer was switched on');
+      const webgl = await driver.executeScript("return Boolean(document.createElement('canvas').getContext('webgl2'))");
+      if (!webgl) {
+        console.log('        (this Firefox has no WebGL, so the wind layer was not checked; try HEADED=1)');
+        return;
+      }
+      await driver.wait(until.elementLocated(By.css('body[data-map="ready"]')), 15000);
+      await driver.findElement(By.id('wind-toggle')).click();
+      await driver.wait(until.elementLocated(By.css('body[data-wind="on"]')), 10000);
+      await driver.wait(async () => Number(await data('windArrows')) > 3, 10000, 'no wind arrows reached the map');
+      await driver.wait(until.elementLocated(By.css('body[data-wind-route="ready"]')), 10000);
+      const summary = await driver.findElement(By.id('wind-route-summary')).getText();
+      assert.match(summary, /Headwind [1-9]\d%.*tailwind [1-9]\d%/, summary);
+      assert.match(await driver.findElement(By.css('.maplibregl-ctrl-attrib')).getText(), /Open-Meteo/);
+      await screenshot('viewer-wind');
+
+      // Switched on, it stays on for the next route.
+      await driver.navigate().refresh();
+      await driver.wait(until.elementLocated(By.css('body[data-wind="on"]')), 10000);
+      await driver.findElement(By.id('wind-toggle')).click();
+      await driver.wait(until.elementLocated(By.css('body[data-wind="off"]')), 5000);
+    } finally {
+      await driver.executeScript("localStorage.removeItem('wind-url'); localStorage.removeItem('wind');");
+    }
+    await closeTabAndReturn(siteHandle);
+  });
+
   await step('the shops layer downloads its data only when switched on, and a clicked badge says what it is', async () => {
     await driver.switchTo().newWindow('tab');
     await driver.get(`${viewerOrigin}/viewer/index.html`);

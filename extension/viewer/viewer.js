@@ -102,6 +102,8 @@ const state = {
   profile: null,
   download: null,
   basemapChosen: false,
+  /** The map's layers beyond the route, once they are set up. */
+  overlays: null,
 };
 
 // ---------------------------------------------------------------- formatting
@@ -359,6 +361,8 @@ function setCursor(index) {
     const gradient = gradientAt(points, index);
     if (gradient !== null) add('Gradient ', `${gradient > 0 ? '+' : ''}${gradient.toFixed(1)}%`);
   }
+  const wind = state.overlays?.windAt(p.d);
+  if (wind) add('Wind ', wind);
 }
 
 /** The spot on the route under a map event, or null when the route is not there. */
@@ -461,6 +465,7 @@ function showRoute(text, { fileName = null, download = null } = {}) {
   if (state.map) {
     drawRoute(gpx, points, stats).catch((error) => console.error('Could not draw the route', error));
   }
+  state.overlays?.setRoute(points).catch((error) => console.error('Could not work out the wind along the route', error));
   return { title, distance: stats.distance };
 }
 
@@ -681,7 +686,7 @@ async function start() {
     const basemapId = BASEMAPS.find((b) => b.id === savedBasemap())?.id ?? 'gsi-pale';
     $('basemap').value = basemapId;
     initMap(basemapId);
-    initOverlays(state.mapReady, { toast, routeHeadingAt });
+    state.overlays = initOverlays(state.mapReady, { toast, routeHeadingAt });
   } catch (error) {
     console.error('The map could not start', error);
     toast('The map could not start in this browser. Totals and the profile still work.');

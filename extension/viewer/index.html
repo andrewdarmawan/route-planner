@@ -31,6 +31,10 @@
         <input id="rain-toggle" type="checkbox" />
         <span>Rain</span>
       </label>
+      <label class="toggle" title="Show the wind forecast for the next three days, and the headwind and tailwind along your route">
+        <input id="wind-toggle" type="checkbox" />
+        <span>Wind</span>
+      </label>
       <label class="toggle" title="Show convenience stores and michi-no-eki from OpenStreetMap">
         <input id="shops-toggle" type="checkbox" />
         <span>Shops</span>
@@ -57,6 +61,27 @@
         </div>
         <ul id="rain-scale" aria-label="Rain in millimetres an hour"></ul>
         <p>Millimetres an hour. The past hour is as measured; later times are the weather agency's forecast.</p>
+      </section>
+      <section id="legend-wind" hidden>
+        <h2>Wind <span id="wind-label"></span></h2>
+        <div class="rain-time">
+          <input id="wind-slider" type="range" min="0" max="72" step="1" value="0" aria-label="Time of the wind forecast" />
+          <button id="wind-now" type="button" title="Go back to the wind now">Now</button>
+        </div>
+        <ul id="wind-scale" aria-label="Wind speed"></ul>
+        <p id="wind-zoom-hint" class="hint" hidden>Move the map over Japan to see the wind.</p>
+        <p>Arrows point where the wind blows, 10 m above the ground. Click the map for the wind at a spot.</p>
+        <div id="wind-route" hidden>
+          <h3>Along your route</h3>
+          <div class="wind-ride">
+            <label>Start <input id="wind-start" type="datetime-local" step="3600" /></label>
+            <label>Average <input id="wind-speed" type="number" min="5" max="60" step="1" value="22" aria-label="Average speed in km/h" /> km/h</label>
+          </div>
+          <p id="wind-route-summary" class="wind-summary"></p>
+          <ul id="wind-route-key"></ul>
+        </div>
+        <p id="wind-problem" class="hint" hidden></p>
+        <p class="credit-line">Forecast by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>, from the weather agency's 5 km model.</p>
       </section>
       <section id="legend-traffic" hidden>
         <h2>Vehicles a day</h2>

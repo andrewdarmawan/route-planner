@@ -89,7 +89,31 @@ export const requests = {
   shops: 0,
   seasons: { spots: 0, dates: 0 },
   reports: { listings: 0, places: 0, searches: 0, reverse: 0 },
+  wind: { calls: 0, places: 0 },
 };
+
+// A stand-in for Open-Meteo's forecast: a steady 5 m/s wind from the north
+// everywhere, at every hour, with 9 m/s gusts. Over the test loop it blows
+// in the rider's face on the way north and behind them on the way back.
+export const WIND_SPEED = 5;
+function windForecast(url) {
+  const lats = (url.searchParams.get('latitude') ?? '').split(',').map(Number);
+  const lons = (url.searchParams.get('longitude') ?? '').split(',').map(Number);
+  const past = Number(url.searchParams.get('past_hours') ?? 0);
+  const ahead = Number(url.searchParams.get('forecast_hours') ?? 24);
+  const hour = Math.floor(Date.now() / 3600000) * 3600;
+  const time = Array.from({ length: past + ahead }, (_, i) => hour + (i - past) * 3600);
+  requests.wind.calls++;
+  requests.wind.places += lats.length;
+  const one = (lat, i) => ({
+    latitude: lat,
+    longitude: lons[i],
+    hourly_units: { time: 'unixtime', wind_speed_10m: 'm/s', wind_direction_10m: '°', wind_gusts_10m: 'm/s' },
+    hourly: { time, wind_speed_10m: time.map(() => WIND_SPEED), wind_direction_10m: time.map(() => 0), wind_gusts_10m: time.map(() => 9) },
+  });
+  const answer = lats.map(one);
+  return answer.length === 1 ? answer[0] : answer;
+}
 
 // A stand-in for the shops data file: a few made-up places around the test
 // route, put through the same code that builds the real file. The 7-Eleven
@@ -313,6 +337,12 @@ export const server = http.createServer((req, res) => {
   } else if (url.pathname === '/gsi/reverse') {
     requests.reports.reverse++;
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ results: { muniCd: '11207', lv01Nm: '大宮' } }));
+  } else if (url.pathname === '/open-meteo/v1/forecast') {
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(windForecast(url)));
+  } else if (url.pathname === '/open-meteo-used-up/v1/forecast') {
+    res
+      .writeHead(429, { 'content-type': 'application/json', 'access-control-allow-origin': '*' })
+      .end(JSON.stringify({ error: true, reason: 'Daily API request limit exceeded. Please try again tomorrow.' }));
   } else if (url.pathname === '/notes.txt') {
     res.writeHead(200, {
       'content-type': 'text/plain',

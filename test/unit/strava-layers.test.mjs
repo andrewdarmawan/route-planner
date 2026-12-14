@@ -64,7 +64,13 @@ test('the background fetches only the layers’ own files', () => {
     reports: 'https://tenki.jp',
     geocoder: 'https://msearch.gsi.go.jp/address-search/AddressSearch',
     reverseGeocoder: 'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress',
+    wind: 'https://api.open-meteo.com/v1/forecast',
   });
+  // The wind forecast: its address with any question, and nothing else on that host.
+  assert.ok(layerFetchAllowed('https://api.open-meteo.com/v1/forecast?latitude=35.7,35&longitude=139.75,135.75&hourly=wind_speed_10m', urls));
+  assert.equal(layerFetchAllowed('https://api.open-meteo.com/v1/archive?latitude=35', urls), false);
+  assert.equal(layerFetchAllowed('https://api.open-meteo.com/v1/forecast/../archive', urls), false);
+  assert.equal(layerFetchAllowed('https://open-meteo.com/v1/forecast?latitude=35', urls), false);
   // The autumn colour reports: tenki.jp's listing and place pages and the two lookups, and nothing else there.
   assert.ok(layerFetchAllowed('https://tenki.jp/kouyou/3/16/', urls));
   assert.ok(layerFetchAllowed('https://tenki.jp/kouyou/3/16/34655.html', urls));

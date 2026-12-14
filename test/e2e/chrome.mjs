@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { chromium } from 'playwright';
 
-import { fixture, gpx, JAPANESE_NAME, jmaTime, rainNow, requests, root, server, site, stravaMapPage, stravaPage } from './site.mjs';
+import { fixture, gpx, JAPANESE_NAME, jmaTime, rainNow, requests, root, server, site, stravaMapPage, stravaPage, WIND_SPEED } from './site.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const artifacts = join(here, '.tmp');
@@ -65,6 +65,8 @@ const context = await chromium.launchPersistentContext(profile, {
 const results = [];
 let lastPage = null;
 async function step(name, fn) {
+  // STEPS=<pattern> runs only the steps whose names match, for working on one.
+  if (process.env.STEPS && !new RegExp(process.env.STEPS, 'i').test(name)) return;
   try {
     await fn();
     results.push({ name, ok: true });
@@ -337,6 +339,113 @@ try {
       await page.evaluate(() => {
         localStorage.removeItem('rain-url');
         localStorage.removeItem('rain');
+      });
+    }
+    await page.close();
+  });
+
+  await step('the wind layer draws arrows from the forecast, a time slider, and the headwind and tailwind along the route', async () => {
+    const page = await openViewer();
+    await page.evaluate((url) => localStorage.setItem('wind-url', url), `${site}open-meteo/v1/forecast`);
+    await page.reload();
+    try {
+      await openFixture(page);
+      await sleep(500);
+      const asked = requests.wind.calls;
+      assert.equal(await page.locator('#wind-route').isVisible(), false);
+      await page.click('#wind-toggle');
+      await page.waitForSelector('body[data-wind="on"]', { timeout: 10000 });
+      await until(async () => Number(await data(page, 'windArrows')) > 0, 'no wind arrows reached the map');
+      assert.ok(requests.wind.calls > asked, 'Open-Meteo was not asked');
+      assert.ok(requests.wind.places <= 400, `${requests.wind.places} places asked about`);
+      assert.ok(Number(await data(page, 'windArrows')) > 3);
+      assert.match(await page.locator('.maplibregl-ctrl-attrib').innerText(), /Open-Meteo/);
+      assert.match(await page.locator('#wind-label').textContent(), /now$/);
+      assert.equal(await page.locator('#wind-scale li').count(), 6);
+
+      // Along the route: into the north wind on the way up, with it behind on the way down.
+      await page.waitForSelector('body[data-wind-route="ready"]', { timeout: 10000 });
+      assert.equal(await page.locator('#wind-route').isVisible(), true);
+      const summary = await page.locator('#wind-route-summary').textContent();
+      const head = Number(/Headwind (\d+)%/.exec(summary)?.[1]);
+      const tail = Number(/tailwind (\d+)%/.exec(summary)?.[1]);
+      assert.ok(head > 10 && tail > 10, summary);
+      assert.match(summary, new RegExp(`Strongest headwind [3-5]\\.\\d m/s`));
+      assert.match(summary, /Gusts up to 9 m\/s/);
+      // The readout under the profile says what the wind does there.
+      const profile = await page.locator('#profile').boundingBox();
+      await page.mouse.move(profile.x + profile.width * 0.1, profile.y + profile.height / 2);
+      await until(async () => /Wind (Headwind|Tailwind|Little)/.test(await page.locator('#profile-readout').textContent()), 'the readout says nothing about the wind');
+
+      // A later start moves the arrows to that hour, and finishes later.
+      const finish = /Finish about (.+?)\./.exec(summary)[1];
+      const start = await page.locator('#wind-start').inputValue();
+      const later = new Date(new Date(start).getTime() + 5 * 3600000);
+      const pad = (n) => String(n).padStart(2, '0');
+      await page.locator('#wind-start').fill(`${later.getFullYear()}-${pad(later.getMonth() + 1)}-${pad(later.getDate())}T${pad(later.getHours())}:00`);
+      await page.locator('#wind-start').blur();
+      await until(async () => !(await page.locator('#wind-route-summary').textContent()).includes(finish), 'a later start did not change the finish');
+      assert.match(await page.locator('#wind-label').textContent(), /in [56] h$/);
+      // A slower speed is kept for next time.
+      await page.locator('#wind-speed').fill('15');
+      await page.locator('#wind-speed').blur();
+      await until(async () => (await page.evaluate(() => localStorage.getItem('wind-speed'))) === '15', 'the speed was not kept');
+
+      // The slider goes up to three days ahead, and Now comes back.
+      await page.locator('#wind-slider').fill('72');
+      assert.match(await page.locator('#wind-label').textContent(), /in 3 days$/);
+      await page.click('#wind-now');
+      assert.match(await page.locator('#wind-label').textContent(), /now$/);
+
+      // A click on the map tells the wind there.
+      const map = await page.locator('#map').boundingBox();
+      await page.mouse.click(map.x + map.width / 2 + 120, map.y + map.height / 2 + 120);
+      const popup = page.locator('.wind-popup');
+      await popup.waitFor({ timeout: 5000 });
+      assert.match(await popup.textContent(), new RegExp(`${WIND_SPEED}\\.0 m/s \\(18 km/h\\) from the N, gusts 9 m/s`));
+      await page.screenshot({ path: join(artifacts, 'chrome-viewer-wind.png') });
+      await page.keyboard.press('Escape');
+
+      // Moving the map back where it was asks for nothing new.
+      const calls = requests.wind.calls;
+      await page.click('.maplibregl-ctrl-zoom-out');
+      await sleep(1200);
+      await page.click('.maplibregl-ctrl-zoom-in');
+      await sleep(1200);
+      const afterBack = requests.wind.calls;
+      assert.ok(afterBack - calls <= 2, `${afterBack - calls} requests for two zooms`);
+      await page.click('.maplibregl-ctrl-zoom-out');
+      await sleep(1200);
+      assert.equal(requests.wind.calls, afterBack, 'a view already seen was asked for again');
+
+      // Switched off, it goes, with the route back to blue.
+      await page.click('#wind-toggle');
+      await page.waitForSelector('body[data-wind="off"]', { timeout: 5000 });
+      assert.equal(await page.locator('#legend-wind').isVisible(), false);
+    } finally {
+      await page.evaluate(() => {
+        localStorage.removeItem('wind-url');
+        localStorage.removeItem('wind');
+        localStorage.removeItem('wind-speed');
+      });
+    }
+    await page.close();
+  });
+
+  await step("the wind layer says when Open-Meteo's allowance for the day is used up", async () => {
+    const page = await openViewer();
+    await page.evaluate((url) => {
+      localStorage.setItem('wind-url', url);
+      localStorage.setItem('wind', 'on');
+    }, `${site}open-meteo-used-up/v1/forecast`);
+    await page.reload();
+    try {
+      await page.waitForSelector('body[data-wind="failed"]', { timeout: 15000 });
+      assert.match(await page.locator('#wind-problem').textContent(), /allowance for today is used up/);
+    } finally {
+      await page.evaluate(() => {
+        localStorage.removeItem('wind-url');
+        localStorage.removeItem('wind');
       });
     }
     await page.close();
@@ -975,6 +1084,74 @@ try {
       assert.match(answer.error, /Not a layer tile address/);
     } finally {
       await worker.evaluate(() => chrome.storage.local.remove(['stravaLayerUrls', 'stravaLayers', 'autumnReports'])).catch(() => {});
+      await strava.close();
+      await context.unroute('https://www.strava.com/**');
+    }
+  });
+
+  await step("the wind arrows on a Strava map page, with their time slider, read through the extension", async () => {
+    const vendor = join(root, 'extension', 'vendor', 'maplibre');
+    await context.route('https://www.strava.com/**', (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname.startsWith('/__route-planner-test/')) {
+        return route.fulfill({ path: join(vendor, pathname.split('/').pop()), contentType: 'text/javascript' });
+      }
+      return route.fulfill({ status: 200, contentType: 'text/html', body: stravaMapPage });
+    });
+    const worker = extensionWorker() ?? (await context.waitForEvent('serviceworker'));
+    await worker.evaluate((urls) => chrome.storage.local.set({ stravaLayerUrls: urls, stravaLayers: { open: true } }), { wind: `${site}open-meteo/v1/forecast` });
+    const strava = await context.newPage();
+    lastPage = strava;
+    const arrows = () =>
+      strava.evaluate(() => {
+        const map = window.strava?.maps?.getMap();
+        if (!map?.getLayer('route-planner-wind')) return -1;
+        return map.queryRenderedFeatures({ layers: ['route-planner-wind'] }).length;
+      });
+    try {
+      await strava.goto('https://www.strava.com/maps/create?sport=Ride#10/35.9917/139.0855');
+      const panel = strava.locator('[data-route-planner="layers"]');
+      await panel.getByLabel('Wind forecast', { exact: true }).waitFor({ timeout: 15000 });
+      const before = requests.wind.calls;
+      await sleep(500);
+      assert.equal(requests.wind.calls, before, 'Open-Meteo was asked before the layer was switched on');
+      await panel.getByLabel('Wind forecast', { exact: true }).check();
+      await until(async () => (await arrows()) > 3, 'no wind arrows reached the map');
+      assert.ok(requests.wind.calls > before);
+      assert.match(await panel.locator('.wind-label').textContent(), /now$/);
+      assert.match((await panel.locator('.credit').allTextContents()).join(' '), /Open-Meteo/);
+      // The arrows point south, where a north wind blows.
+      const rotate = await strava.evaluate(() => window.strava.maps.getMap().queryRenderedFeatures({ layers: ['route-planner-wind'] })[0].properties.to);
+      assert.equal(rotate, 180);
+
+      // The mouse over an arrow says the wind there.
+      const spot = await strava.evaluate(() => {
+        const map = window.strava.maps.getMap();
+        const [feature] = map.queryRenderedFeatures({ layers: ['route-planner-wind'] });
+        const p = map.project(feature.geometry.coordinates);
+        const r = map.getContainer().getBoundingClientRect();
+        return { x: r.left + p.x, y: r.top + p.y };
+      });
+      await strava.mouse.move(spot.x - 30, spot.y - 30);
+      await strava.mouse.move(spot.x, spot.y, { steps: 3 });
+      const tip = panel.locator('.tip');
+      await tip.waitFor({ state: 'visible', timeout: 5000 });
+      assert.match(await tip.textContent(), /5\.0 m\/s \(18 km\/h\) from the N, gusts 9 m\/s/);
+      await strava.screenshot({ path: join(artifacts, 'chrome-strava-wind.png') });
+
+      const slider = panel.getByLabel('Wind forecast time');
+      await slider.fill('30');
+      assert.match(await panel.locator('.wind-label').textContent(), /in 1 day 6 h$/);
+
+      // Moving the map asks about the new area.
+      const asked = requests.wind.calls;
+      await strava.evaluate(() => window.strava.maps.getMap().jumpTo({ center: [135.75, 35.0], zoom: 10 }));
+      await until(async () => requests.wind.calls > asked, 'moving the map did not ask about the new area');
+
+      await panel.getByLabel('Wind forecast', { exact: true }).uncheck();
+      await until(async () => (await arrows()) === -1, 'the arrows stayed on the map');
+    } finally {
+      await worker.evaluate(() => chrome.storage.local.remove(['stravaLayerUrls', 'stravaLayers'])).catch(() => {});
       await strava.close();
       await context.unroute('https://www.strava.com/**');
     }

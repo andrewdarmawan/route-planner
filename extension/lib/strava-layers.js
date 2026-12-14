@@ -15,12 +15,13 @@ import { RAIN_BASE_URL } from '../viewer/rain.js';
 import { SEASONS_DATES_URL, SEASONS_SPOTS_URL } from '../viewer/seasons.js';
 import { SHOPS_DATA_URL } from '../viewer/shops.js';
 import { TRAFFIC_TILES_URL } from '../viewer/traffic.js';
+import { WIND_API_URL } from '../viewer/wind.js';
 import { fetchRange } from './range-fetch.js';
 
 /** The address scheme the map asks the content script for tiles with. */
 export const LAYER_PROTOCOL = 'routeplanner';
 
-/** Storage key for stand-in data addresses (the tests use it), as {traffic, rain, shops, seasonsSpots, seasonsDates, reports, geocoder, reverseGeocoder}. */
+/** Storage key for stand-in data addresses (the tests use it), as {traffic, rain, shops, seasonsSpots, seasonsDates, reports, geocoder, reverseGeocoder, wind}. */
 export const LAYER_URLS_KEY = 'stravaLayerUrls';
 /** Storage key for which layers are on, and whether the panel is open. */
 export const LAYER_CHOICES_KEY = 'stravaLayers';
@@ -35,6 +36,8 @@ export const DEFAULT_LAYER_URLS = {
   reports: REPORTS_SITE,
   geocoder: GEOCODER_URL,
   reverseGeocoder: REVERSE_GEOCODER_URL,
+  // The wind forecast (Open-Meteo): its address, with a question after it.
+  wind: WIND_API_URL,
 };
 
 /** The data addresses to use: the real ones, or the stand-ins kept in storage. */
@@ -51,7 +54,8 @@ export function layerUrls(stored) {
 /**
  * Whether the background script may fetch this address for a Strava page:
  * the traffic, shops and seasons files exactly, anything under JMA's
- * nowcast folder, and the pages and lookups of the autumn colour reports.
+ * nowcast folder, the wind forecast's address with any question, and the
+ * pages and lookups of the autumn colour reports.
  */
 export function layerFetchAllowed(url, urls) {
   if (typeof url !== 'string') return false;
@@ -66,6 +70,8 @@ export function layerFetchAllowed(url, urls) {
   for (const key of ['traffic', 'shops', 'seasonsSpots', 'seasonsDates']) if (normal === new URL(urls[key]).href) return true;
   const rainBase = new URL(`${urls.rain.replace(/\/+$/, '')}/`).href;
   if (normal.startsWith(rainBase) && !normal.slice(rainBase.length).split('/').includes('..')) return true;
+  const wind = new URL(urls.wind);
+  if (parsed.origin === wind.origin && parsed.pathname === wind.pathname && !parsed.hash) return true;
   return reportsFetchAllowed(normal, urls);
 }
 

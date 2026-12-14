@@ -1,5 +1,5 @@
 // What the map offers beyond the route: the road traffic layer, the rain
-// layer (wired up in rain-layer.js), the shops layer (shops-layer.js), the
+// layer (wired up in rain-layer.js), the wind layer (wind-layer.js), the shops layer (shops-layer.js), the
 // seasons layer (seasons-layer.js), and a popup for the spot that was
 // clicked, with a link to Street View and, when those layers are on, the
 // shop or the trees there and the numbers of the road there. This file is
@@ -13,6 +13,7 @@ import { initRain } from './rain-layer.js';
 import { initReports, reportPopupContent } from './reports-layer.js';
 import { initSeasons, seasonPopupContent } from './seasons-layer.js';
 import { initShops, shopPopupContent } from './shops-layer.js';
+import { initWind } from './wind-layer.js';
 import { googleMapsUrl, googleZoom } from '../lib/google-maps.js';
 import { RangeSource, forgetfulCache } from '../lib/range-fetch.js';
 import { streetViewUrl } from './streetview.js';
@@ -162,6 +163,7 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
   });
   buildLegend(colour);
   initRain(mapReady, { toast });
+  const wind = initWind(mapReady, { toast });
   const shops = initShops(mapReady, {
     toast,
     // A popup about a shop goes when the shops do.
@@ -230,6 +232,8 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
 
     function openPopup(lngLat, feature, heading, shop, season) {
       const box = element('div', 'spot-popup');
+      const windHere = wind.popupContent(lngLat);
+      if (windHere) box.append(windHere);
       if (shop) box.append(shopPopupContent(shop));
       if (season) box.append(season.report ? reportPopupContent(season.report) : seasonPopupContent(season));
       if (feature) box.append(roadPopupContent(describeRoad(feature.properties)));
@@ -339,4 +343,11 @@ export function initOverlays(mapReady, { toast, routeHeadingAt = () => null, bel
   toggle.addEventListener('change', apply);
   toggle.checked = setting.get('traffic') === 'on';
   if (toggle.checked) apply();
+
+  return {
+    /** The route shown changed (null for none). */
+    setRoute: (points) => wind.setRoute(points),
+    /** What the wind does at a distance along the route, or null. */
+    windAt: (d) => wind.feltAt(d),
+  };
 }
